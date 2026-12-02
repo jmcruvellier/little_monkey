@@ -3,6 +3,8 @@
 ## Non publié
 
 ### Corrections
+- Carte Analyse de la conso : les postes « Chauffage » et « Voiture électrique » avaient l'icône l'un de l'autre, et leurs noms en anglais étaient inversés ([#281](https://github.com/jmcruvellier/little_monkey/issues/281))
+- Carte Analyse de la conso : plus d'erreur dans le journal de Home Assistant à l'ouverture de l'historique d'un poste, pendant sa lecture
 - Économies : au début de chaque mois, tous les capteurs d'économies (12 mois, semaine, mois, année) devenaient indisponibles. Tant qu'ecojoko n'a pas de données pour le nouveau mois, il répond sans contenu, ce que l'intégration prenait pour une erreur de toutes les économies. Le mois sans données est désormais vide (capteur « Économies du mois » inconnu), et la semaine, l'année et les 12 mois restent disponibles. De même, une période qui ne peut pas être lue ne rend plus les autres indisponibles
 
 ## 2.0.2

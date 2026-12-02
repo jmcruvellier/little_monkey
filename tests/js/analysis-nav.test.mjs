@@ -24,12 +24,27 @@ function fakeElement() {
   };
 }
 
+// As in a browser: watching something that is not an element fails
+globalThis.ResizeObserver = class {
+  observe(element) {
+    if (!element) {
+      throw new TypeError("parameter 1 is not of type 'Element'");
+    }
+  }
+
+  disconnect() {}
+};
+
 function fakeRoot() {
   const elements = new Map();
   return {
     elements,
     innerHTML: "",
     querySelector(selector) {
+      // The chart of a history exists only once it is drawn in the body
+      if (selector === ".chart" && !this.querySelector(".body").innerHTML.includes('class="chart')) {
+        return null;
+      }
       if (!elements.has(selector)) {
         elements.set(selector, fakeElement());
       }
@@ -70,4 +85,17 @@ test("the name of the period follows the arrows, even for a period already read"
   card._go(1);
   assert.equal(name(), "Octobre 2026");
   assert.equal(category.textContent, "");
+});
+
+test("the history of a category being read shows no error", () => {
+  const card = new AnalysisCard();
+  const root = fakeRoot();
+  card.shadowRoot = root;
+  card._hass = { states: { "sensor.eco": { state: "1" } }, locale: { language: "fr" }, language: "fr", entities: {},
+    callWS: () => new Promise(() => {}) };
+  card.setConfig({ entity: "sensor.eco", period: "month" });
+  // The history is being read: no chart yet
+  card._showHistory({ id: 2, name: "Chauffage" }, 2026);
+  assert.equal(root.querySelector(".nav .name").textContent, "2026");
+  assert.doesNotMatch(root.querySelector(".body").innerHTML, /class="chart/);
 });

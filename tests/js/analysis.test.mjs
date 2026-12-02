@@ -47,6 +47,17 @@ test("the categories have a translated name and an icon", () => {
   assert.equal(cards.categoryIcon(CATEGORIES[2]), "mdi:flash");
 });
 
+test("electric vehicle and heating have their own icon and name, by the ids of ecojoko (#281)", () => {
+  // Observed on 02/12/2026: 1 Voiture électrique, 2 Chauffage
+  const vehicle = { id: 1, name: "Voiture électrique" };
+  const heating = { id: 2, name: "Chauffage" };
+  assert.equal(cards.categoryIcon(vehicle), "mdi:car-electric");
+  assert.equal(cards.categoryIcon(heating), "mdi:radiator");
+  assert.equal(cards.categoryName("en", vehicle), "Electric vehicle");
+  assert.equal(cards.categoryName("en", heating), "Heating");
+  assert.equal(cards.categoryName("fr", heating), "Chauffage");
+});
+
 test("icons stay readable on light and dark colors", () => {
   assert.equal(cards.iconColor("#ffed21"), "rgba(0, 0, 0, 0.75)");
   assert.equal(cards.iconColor("#01d7fe"), "rgba(0, 0, 0, 0.75)");
