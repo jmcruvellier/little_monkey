@@ -1905,6 +1905,44 @@ def test_savings_unexpected_answer(api, route, answer):
         run(client.async_get_savings())
 
 
+def test_savings_of_a_month_without_data_yet(api, savings_day):
+    """On the first days of a month, ecojoko answers its savings without content.
+
+    Observed on 02/12/2026: HTTP 204 for the month, while the week and the
+    year answer. The month has no savings yet; the others are kept.
+    """
+    session = Session()
+    client = make_client(api, session)
+    run(client.async_get_data())
+    # Before "savingstat": the first route in an URL answers
+    session.routes = {"savingstat/m": Response(status=204, is_json=False), **session.routes}
+    values = run(client.async_get_savings())
+    assert values["month"] == {
+        **EMPTY_BAR, "start": "2026-11-01", "missing_data": True, "bars": []}
+    assert values["week"]["savings"] == WEEK["savings"]
+    assert values["year"]["savings"] == WEEK["savings"]
+    assert values["savings_12_months"] == 337.63
+    # The card reads the same month: empty too, not an error
+    month = run(client.async_get_savings_period("month", SAVINGS_DAY))
+    assert month["bars"] == [] and month["savings"] is None
+
+
+def test_savings_of_a_period_not_read_leave_the_others(api, savings_day):
+    """A period that cannot be read leaves the others: its sensor is unknown."""
+    session = Session()
+    client = make_client(api, session)
+    run(client.async_get_data())
+    session.routes = {"savingstat/y": Response(status=500), **session.routes}
+    values = run(client.async_get_savings())
+    assert values["year"] is None
+    assert values["week"]["savings"] == WEEK["savings"]
+    # All of them failing is an error of the savings, as before
+    del session.routes["savingstat/y"]
+    session.routes["savingstat"] = Response(status=500)
+    with pytest.raises(api.LittleMonkeyApiClientError):
+        run(client.async_get_savings())
+
+
 # --- Analysis of the consumption
 
 
