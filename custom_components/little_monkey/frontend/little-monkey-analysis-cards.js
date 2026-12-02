@@ -46,7 +46,7 @@ const TRANSLATIONS = {
       show_less: "Show fewer categories",
     },
     categories: {
-      1: "Heating", 2: "Electric vehicle", 3: "Hot water", 4: "Cooking", 5: "Large appliances",
+      1: "Electric vehicle", 2: "Heating", 3: "Hot water", 4: "Cooking", 5: "Large appliances",
       6: "Fridges, freezers", 7: "Standby consumption", 8: "Lighting", 9: "Other appliances",
       11: "Air conditioning", 12: "Dishwasher", 13: "Washing", 14: "Drying",
     },
@@ -138,9 +138,10 @@ function language(hass) {
 // the week and the month only (the year is commented out in its page, and
 // asking for a year gives the current week)
 export const PERIODS = ["week", "month"];
-// Icons of the categories of ecojoko, by id
+// Icons of the categories of ecojoko, by id: observed in its answers
+// (1 Voiture électrique and 2 Chauffage on 02/12/2026, #281)
 const CATEGORY_ICONS = {
-  1: "mdi:radiator", 2: "mdi:car-electric", 3: "mdi:water-boiler", 4: "mdi:stove",
+  1: "mdi:car-electric", 2: "mdi:radiator", 3: "mdi:water-boiler", 4: "mdi:stove",
   5: "mdi:washing-machine", 6: "mdi:fridge-outline", 7: "mdi:power-sleep", 8: "mdi:lightbulb-outline",
   9: "mdi:dots-horizontal", 11: "mdi:air-conditioner", 12: "mdi:dishwasher", 13: "mdi:washing-machine",
   14: "mdi:tumble-dryer",
@@ -1067,8 +1068,11 @@ class LittleMonkeyAnalysisCard extends HTMLElement {
       // The chart is drawn again at each update: its new element is watched
       const chart = root.querySelector(".chart");
       this._axisObserver?.disconnect();
-      this._axisObserver = new ResizeObserver(() => fitAxisLabels(this, chart, HISTORY.width));
-      this._axisObserver.observe(chart);
+      // No chart while the history is read, or when it could not be
+      if (chart) {
+        this._axisObserver = new ResizeObserver(() => fitAxisLabels(this, chart, HISTORY.width));
+        this._axisObserver.observe(chart);
+      }
       return;
     }
     const start = this._start || analysis.start || this._latest[this._period];
