@@ -213,6 +213,29 @@ def parse_savingstat(payload, today) -> dict:
     }
 
 
+def period_start(period, day):
+    """Return the first day of the week, month or year holding a day."""
+    if period == "week":
+        return day - dt.timedelta(days=day.weekday())
+    if period == "month":
+        return day.replace(day=1)
+    return day.replace(month=1, day=1)
+
+
+def empty_savings(period, day) -> dict:
+    """Return the savings of a period ecojoko has no data of yet.
+
+    On the first days of a month, ecojoko answers its savings without
+    content (HTTP 204): the month has no savings yet, nor bars.
+    """
+    return {
+        **_savings_values({}),
+        "start": period_start(period, day).isoformat(),
+        "missing_data": True,
+        "bars": [],
+    }
+
+
 # Periods of the detail of the savings, and their letter in the ecojoko URL
 SAVINGS_PERIODS = {"week": "w", "month": "m", "year": "y"}
 
@@ -1999,9 +2022,13 @@ class LittleMonkeyApiClient:
         url = (f"{ECOJOKO_GATEWAY_URL}/{self._gateway_id}"
                f"/device/{self._power_meter_id}"
                f"/savingstat/{SAVINGS_PERIODS[period]}/{day.isoformat()}")
+        name = f"savingstat ({SAVINGS_PERIODS[period]})"
         payload, _cookies = await self._async_request(
-            f"savingstat ({SAVINGS_PERIODS[period]})", url, cookies=self._cookies,
-            timeout=CONF_API_ACTIVITY_TIMEOUT)
+            name, url, cookies=self._cookies, timeout=CONF_API_ACTIVITY_TIMEOUT)
+        if payload is None and self._last_responses.get(name, {}).get("status") == 204:
+            # No content: a period without data yet, the month on its first
+            # days. Another answer that is not JSON stays an error
+            return empty_savings(period, day)
         try:
             savings = parse_savingstat(payload, get_current_date(TZ))
         except PARSE_ERRORS as exception:
@@ -2195,8 +2222,18 @@ class LittleMonkeyApiClient:
         today = get_current_date(TZ)
         periods = await asyncio.gather(*(
             self.async_get_savings_period(period, today)
-            for period in SAVINGS_PERIODS))
-        data.update(zip(SAVINGS_PERIODS, periods))
+            for period in SAVINGS_PERIODS), return_exceptions=True)
+        errors = [result for result in periods if isinstance(result, BaseException)]
+        if len(errors) == len(periods):
+            raise errors[0]
+        for period, result in zip(SAVINGS_PERIODS, periods):
+            # A period not read leaves the others: its sensor is unknown
+            if isinstance(result, BaseException):
+                if not isinstance(result, LittleMonkeyApiClientError):
+                    raise result
+                LOGGER.debug("Savings of the %s not read: %r", period, result)
+                result = None
+            data[period] = result
         try:
             if self._contract_prices:
                 await self._async_correct_summary(data, today)

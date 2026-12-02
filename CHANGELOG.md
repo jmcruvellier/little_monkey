@@ -1,5 +1,10 @@
 # Changelog
 
+## Non publié
+
+### Corrections
+- Économies : au début de chaque mois, tous les capteurs d'économies (12 mois, semaine, mois, année) devenaient indisponibles. Tant qu'ecojoko n'a pas de données pour le nouveau mois, il répond sans contenu, ce que l'intégration prenait pour une erreur de toutes les économies. Le mois sans données est désormais vide (capteur « Économies du mois » inconnu), et la semaine, l'année et les 12 mois restent disponibles. De même, une période qui ne peut pas être lue ne rend plus les autres indisponibles
+
 ## 2.0.2
 
 Une couleur par tranche tarifaire, réglable dans les options et reprise par toutes les cartes, et une correction de la carte Analyse de la conso. Après la mise à jour, rechargez la page sans son cache (Ctrl+F5) pour voir les cartes en couleurs.
