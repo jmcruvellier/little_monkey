@@ -19,8 +19,6 @@ from .const import (
     CONF_API_STAT_REFRESH,
     CONF_API_STAT_SPREAD,
     CONF_API_STAT_TIMEOUT,
-    CONF_API_KEEP_LIVE,
-    CONF_API_KEEP_LIVE_RETRY,
     CONF_API_CONTRACT_REFRESH,
     CONF_API_CONTRACT_RETRY,
     ECOJOKO_ACTIVITY_URL,
@@ -1027,9 +1025,8 @@ class LittleMonkeyApiClient:
         self._stat_date = None
         # Monotonic time of the last login
         self._last_login = None
-        # Monotonic time the list of the gateways is due again, and number
-        # of times it was read, for the diagnostics
-        self._gateways_due = None
+        # Number of times the list of the gateways was read, for the
+        # diagnostics: once at startup
         self._gateways_count = 0
         # Status and headers of the last response of each API, for the
         # diagnostics: they tell whether a proxy answered from its cache
@@ -2432,31 +2429,6 @@ class LittleMonkeyApiClient:
                     "ecojoko still rejects the session after a new login"
                 ) from exception
 
-    async def _async_keep_live(self) -> None:
-        """Read the list of the gateways again, to keep the data live.
-
-        ecojoko feeds its APIs, and its own web application, with live data
-        during ten minutes after this list is read. Afterwards the real-time
-        values freeze for minutes and the energy totals are hours late,
-        without any error. Reading the list during these ten minutes starts
-        them again. A failure is not an error of the poll: the reading is
-        tried again shortly.
-        """
-        now = time.monotonic()
-        self._gateways_due = now + CONF_API_KEEP_LIVE_RETRY
-        read_before = self._gateways_count
-        try:
-            await self._gatewayapi_wrapper()
-        except LittleMonkeyApiClientAuthenticationError:
-            raise
-        except (LittleMonkeyApiClientError, *PARSE_ERRORS) as exception:
-            LOGGER.debug("The list of the gateways was not read: %r", exception)
-            return
-        if self._gateways_count == read_before:
-            LOGGER.debug("The list of the gateways was not read: no JSON answer")
-            return
-        self._gateways_due = now + CONF_API_KEEP_LIVE
-
     def _stats_to_call(self, now) -> list:
         """Return the statistics APIs to call during this poll.
 
@@ -2488,11 +2460,11 @@ class LittleMonkeyApiClient:
 
     async def _async_refresh(self) -> None:
         """Call the ecojoko APIs and update the properties."""
+        # The list of the gateways is read once, at startup, as ecojoko
+        # asks: reading it again kept the gateway in its active mode, at
+        # the expense of the other users, for data that hardly changes
         if self._gateway_id is None:
             await self.async_get_gatewaydata()
-            self._gateways_due = time.monotonic() + CONF_API_KEEP_LIVE
-        elif time.monotonic() >= self._gateways_due:
-            await self._async_keep_live()
 
         # Initialization
         current_date = get_current_date(TZ)

@@ -137,7 +137,7 @@ L'installation est convertie automatiquement au premier démarrage :
 ## Dépannage
 
 - **Les capteurs sont indisponibles** : ecojoko ne répond plus depuis plus de deux minutes. Une coupure plus courte conserve les dernières valeurs. L'état de chaque lecture est dans les journaux (Paramètres › Système › Journaux).
-- **Les valeurs semblent figées** : ecojoko ne sert des données en direct que pendant dix minutes après la lecture de la liste de ses passerelles ; l'intégration la relit toutes les cinq minutes pour les maintenir vivantes. Un proxy ou un filtrage réseau qui met en cache les réponses d'ecojoko peut figer les données.
+- **Les valeurs semblent figées** : hors de l'application ouverte, l'assistant ecojoko remonte ses mesures par paquets, une fois par minute : le temps réel peut donc rester identique jusqu'à une minute. Un proxy ou un filtrage réseau qui met en cache les réponses d'ecojoko peut figer les données.
 - **Une carte ne change pas après une mise à jour** : sur l'application mobile, videz le cache du frontend dans ses paramètres. Dans un navigateur, les cartes sont rechargées d'elles-mêmes.
 - **Signaler un problème** : joignez les diagnostics (page de l'intégration › menu ⋮ › **Télécharger les diagnostics**). Vos identifiants, le nom de l'installation et les identifiants de vos équipements en sont retirés. Ouvrez une [issue](https://github.com/jmcruvellier/little_monkey/issues).
 
