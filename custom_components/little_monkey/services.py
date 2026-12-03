@@ -325,6 +325,11 @@ async def _async_get_equipments(
             **piloted.get(equipment["id"], equipment),
             "device_id": None if device is None else device.id,
             "entities": equipment_entities(hass, entry.entry_id, equipment),
+            # Its measures of the day wait for the next reading: not read
+            # while nothing used them
+            "day_pending": bool(
+                equipment["id"] in piloted and equipment.get("measures")
+                and coordinator.equipment.day_pending(equipment["id"])),
         })
     return {"enabled": True, "equipments": equipments}
 

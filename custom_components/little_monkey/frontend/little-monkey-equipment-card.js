@@ -58,6 +58,7 @@ const TRANSLATIONS = {
     cost: "Cost today",
     voltage: "Voltage",
     max_power: "Max power",
+    day_pending: "Today's energy, cost and power curve show at the next reading, within 10 minutes.",
     legend: { on: "On", forced: "Forced", absence: "Absence" },
     connected: "Connected",
     disconnected: "Disconnected",
@@ -101,6 +102,7 @@ const TRANSLATIONS = {
     cost: "Coût du jour",
     voltage: "Tension",
     max_power: "Puissance max",
+    day_pending: "L'énergie, le coût et la courbe du jour s'afficheront à la prochaine lecture, dans 10 minutes au plus.",
     legend: { on: "Allumé", forced: "Forcé", absence: "Absence" },
     connected: "Connecté",
     disconnected: "Déconnecté",
@@ -302,7 +304,8 @@ export function absenceDefault(now = new Date()) {
 
 /** Return the values of an equipment shown when it is opened. */
 export function equipmentMetrics(text, equipment, locale, states) {
-  const day = equipment?.day || {};
+  // Measures of the day waiting for their next reading: not shown, stale
+  const day = equipment?.day_pending ? {} : equipment?.day || {};
   const state = equipment?.state || {};
   const currency = new Intl.NumberFormat(locale, { style: "currency", currency: "EUR" });
   return [
@@ -310,7 +313,8 @@ export function equipmentMetrics(text, equipment, locale, states) {
     ["cost", day.cost, 2, "EUR"],
     ["voltage", state.voltage, 0, "V"],
     ["max_power", state.max_power, 0, "W"],
-  ].map(([key, value, digits, unit]) => ({ key, digits, unit, ...liveValue(states, equipment, key, value, unit) }))
+  ].filter(([key]) => !(equipment?.day_pending && (key === "energy" || key === "cost")))
+    .map(([key, value, digits, unit]) => ({ key, digits, unit, ...liveValue(states, equipment, key, value, unit) }))
     .filter((metric) => metric.value !== null)
     .map(({ key, value, digits, unit }) => ({
       key,
@@ -496,6 +500,7 @@ const STYLES = `
   button.primary { background: var(--primary-color, #03a9f4); border-color: var(--primary-color, #03a9f4); color: var(--text-primary-color, #fff); }
   button:disabled { opacity: 0.5; cursor: default; }
   .details { margin-top: 10px; border-top: 1px solid var(--divider-color, #e0e0e0); padding-top: 8px; }
+  .pending { color: var(--secondary-text-color); font-size: 0.9em; margin-bottom: 8px; }
   .metrics { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 4px 12px; margin-bottom: 8px; }
   .metric .label { color: var(--secondary-text-color); font-size: 0.8em; }
   .metric .value { color: var(--primary-text-color); font-weight: 500; }
@@ -864,7 +869,9 @@ class LittleMonkeyEquipmentCard extends HTMLElement {
   _details(equipment, text, locale, now) {
     const metrics = equipmentMetrics(text, equipment, locale, this._hass.states).map((metric) => `
       <div class="metric"${entityAttribute(equipment, metric.key)}><div class="label">${escapeHtml(metric.label)}</div><div class="value">${escapeHtml(metric.value)}</div></div>`).join("");
-    const day = equipment.day;
+    // A power curve waiting for its next reading is not drawn: a message tells it
+    const day = equipment.day_pending && equipment.day ? { ...equipment.day, power: [] } : equipment.day;
+    const pending = equipment.day_pending ? `<div class="pending">${escapeHtml(text.day_pending)}</div>` : "";
     let timeline = "";
     if (day && (day.switches?.length || day.power?.length)) {
       const today = day.date === `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
@@ -885,10 +892,10 @@ class LittleMonkeyEquipmentCard extends HTMLElement {
         </svg>
         <div class="hours-axis"><span>0h</span><span>6h</span><span>12h</span><span>18h</span><span>24h</span></div>${legend}`;
     }
-    if (!metrics && !timeline) {
+    if (!metrics && !timeline && !pending) {
       return "";
     }
-    return `<div class="details">${metrics ? `<div class="metrics">${metrics}</div>` : ""}${timeline}</div>`;
+    return `<div class="details">${metrics ? `<div class="metrics">${metrics}</div>` : ""}${pending}${timeline}</div>`;
   }
 
   /** Return the HTML of an equipment that is not piloted. */

@@ -1796,6 +1796,8 @@ async def test_equipments_service(hass, fake_api):
     assert sensor["name"] == "Sonde" and sensor["device_id"] is None
     assert "day" not in sensor
     assert heater["day"]["energy"] == 0.97
+    # Read at startup: nothing waits for the next reading
+    assert heater["day_pending"] is False and sensor["day_pending"] is False
     heater_device = registry_device(
         dr.async_get(hass), (DOMAIN, f"{entry.entry_id}_630220"), entry.entry_id)
     assert heater["device_id"] == heater_device.id
@@ -2117,11 +2119,18 @@ async def test_power_curve_of_an_equipment_is_read_only_when_used(
         await hass.async_block_till_done()
 
     await read_at(3600)
-    assert fake_api.day_reads[-1] == ("switches",)
-    # The card of the equipments is shown: the power curve is read again
-    await call_service(hass, "get_equipments")
-    await read_at(4200)
+    await read_at(4800)
+    assert fake_api.day_reads[-2:] == [("switches",), ("switches",)]
+    # The card of the equipments is shown: it tells the measures of the day
+    # wait for the next reading, which reads the power curve again
+    answer = await call_service(hass, "get_equipments")
+    heater = next(item for item in answer["equipments"] if item["id"] == "630220")
+    assert heater["day_pending"] is True
+    await read_at(5400)
     assert fake_api.day_reads[-1] == ("power", "switches")
+    answer = await call_service(hass, "get_equipments")
+    heater = next(item for item in answer["equipments"] if item["id"] == "630220")
+    assert heater["day_pending"] is False
 
 
 async def test_equipment_is_read_again_at_the_end_of_a_forced_mode(hass, fake_api):

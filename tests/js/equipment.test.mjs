@@ -127,6 +127,17 @@ test("the measures shown are the ones ecojoko gives", () => {
   assert.deepEqual(card.equipmentMetrics(TEXT, PLUG, "fr"), []);
 });
 
+test("measures of the day waiting for their reading are not shown", () => {
+  const waiting = heater({ voltage: 232.5, max_power: 3131 }, { day: { energy: 0, cost: 0 }, day_pending: true });
+  const metrics = card.equipmentMetrics(TEXT, waiting, "fr");
+  assert.deepEqual(metrics.map((metric) => metric.key), ["voltage", "max_power"]);
+  // Not even from the state of their sensors
+  const states = { "sensor.e": { state: "1.2", attributes: { unit_of_measurement: "kWh" } } };
+  const withSensor = { ...waiting, entities: { energy: "sensor.e" } };
+  assert.deepEqual(card.equipmentMetrics(TEXT, withSensor, "fr", states).map((metric) => metric.key),
+    ["voltage", "max_power"]);
+});
+
 test("icons by type, a generic one for an unknown type", () => {
   assert.equal(card.equipmentIcon(heater()), "mdi:water-boiler");
   assert.equal(card.equipmentIcon(PLUG), "mdi:devices");

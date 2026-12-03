@@ -438,6 +438,16 @@ class LittleMonkeyEquipmentCoordinator(LittleMonkeySlowCoordinator):
         """Note that the card of the equipments asked for them."""
         self._card_seen = time.monotonic()
 
+    def day_pending(self, equipment_id) -> bool:
+        """Tell whether the power curve of the day of an equipment waits for a reading.
+
+        It was not read in the last hour, since nothing used it: the card,
+        just shown, gets it at the next reading of the state.
+        """
+        last = self._day_reads.get(str(equipment_id), {}).get("power")
+        return last is None or (
+            time.monotonic() - last >= CONF_API_EQUIPMENT_POWER_REFRESH + self.REFRESH)
+
     def _power_used(self, equipment_id, now) -> bool:
         """Tell whether the power curve of the day of an equipment is used.
 
