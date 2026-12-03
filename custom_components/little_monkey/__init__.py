@@ -15,6 +15,7 @@ from homeassistant.helpers import (
     issue_registry as ir,
 )
 from homeassistant.helpers.aiohttp_client import async_create_clientsession
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 
 from .api import LittleMonkeyApiClient
@@ -62,6 +63,16 @@ ENTRY_MINOR_VERSION = 3
 
 # Configured from the user interface only
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+# What was read from ecojoko is kept over a restart, as ecojoko asks: in the
+# storage of Home Assistant, one file by entry, written this many seconds
+# after a change (and when Home Assistant stops)
+STORAGE_VERSION = 1
+STORAGE_DELAY = 600
+
+
+def _store(hass: HomeAssistant, entry: ConfigEntry) -> Store:
+    """Return the storage of what an entry read from ecojoko."""
+    return Store(hass, STORAGE_VERSION, f"{DOMAIN}.{entry.entry_id}")
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
@@ -97,6 +108,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             session=async_create_clientsession(hass),
         ),
     )
+    # What was read before a restart, not read again while still valid
+    store = _store(hass, entry)
+    stored = await store.async_load() or {}
+    coordinator.client.import_state(stored.get("client"))
     # https://developers.home-assistant.io/docs/integration_fetching_data#coordinated-single-api-poll-for-data-for-all-entities
     await coordinator.async_config_entry_first_refresh()
 
@@ -106,13 +121,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass=hass, entry=entry, client=coordinator.client)
     # Each one is read only when its option is on: no call to ecojoko
     # otherwise
-    if option_enabled(entry, CONF_USE_ACTIVITY_FEATURE):
+    if option_enabled(entry, CONF_USE_ACTIVITY_FEATURE) and not coordinator.activity.restore(
+            stored.get("activity")):
         entry.async_create_background_task(
             hass, coordinator.activity.async_refresh(), "little_monkey activity")
     # Savings of the account, read the same way
     coordinator.savings = LittleMonkeySavingsCoordinator(
         hass=hass, entry=entry, client=coordinator.client)
-    if option_enabled(entry, CONF_USE_SAVINGS_FEATURE):
+    if option_enabled(entry, CONF_USE_SAVINGS_FEATURE) and not coordinator.savings.restore(
+            stored.get("savings")):
         entry.async_create_background_task(
             hass, coordinator.savings.async_refresh(), "little_monkey savings")
     # Piloted equipments, read the same way
@@ -122,6 +139,23 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         entry.async_create_background_task(
             hass, coordinator.equipment.async_refresh(), "little_monkey equipment")
     entry.async_on_unload(coordinator.equipment.async_cancel_end_reading)
+
+    def stored_state() -> dict:
+        """Return what is kept over a restart."""
+        return {
+            "client": coordinator.client.export_state(),
+            "activity": coordinator.activity.export_state(),
+            "savings": coordinator.savings.export_state(),
+        }
+
+    def changed() -> None:
+        """Write what is kept over a restart, a bit later."""
+        store.async_delay_save(stored_state, STORAGE_DELAY)
+
+    coordinator.client.on_change = changed
+    coordinator.activity.on_change = changed
+    coordinator.savings.on_change = changed
+    coordinator.store, coordinator.stored_state = store, stored_state
 
     entry.async_on_unload(entry.add_update_listener(async_reload_entry))
 
@@ -320,15 +354,21 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if unloaded and getattr(entry, "runtime_data", None) is not None:
         # No statistics read in the background after the unload
         entry.runtime_data.client.cancel_statistics()
+        # Written now: a reload reads it back at once
+        coordinator = entry.runtime_data
+        if getattr(coordinator, "store", None) is not None:
+            await coordinator.store.async_save(coordinator.stored_state())
     return unloaded
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Remove the repair issue of an entry that is removed.
+    """Remove the repair issue and the storage of an entry that is removed.
 
     Nothing reads its tariff bands any more: the issue would stay for ever.
     """
     ir.async_delete_issue(hass, DOMAIN, unknown_bands_issue_id(entry.entry_id))
+    # Nor what it read from ecojoko
+    await _store(hass, entry).async_remove()
 
 
 async def async_remove_config_entry_device(
