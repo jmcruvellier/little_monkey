@@ -49,7 +49,7 @@ Toujours créés, ou selon les cases de la 1.2.8.
 | Économies Cumulées | € | Depuis le début, négatives en cas de surconsommation |
 | Puissance Max du Mois, de l'Année, Depuis le Début | W | |
 
-Lus toutes les demi-heures, à part des autres capteurs : ecojoko calcule ces valeurs lentement et ne les change que quelques fois par heure et à minuit. Une panne de cette lecture ne touche jamais le temps réel, et les dernières valeurs sont gardées une heure.
+Lus à part des autres capteurs, au démarrage de l'intégration puis une fois par jour, comme le demande ecojoko : à une heure tirée entre 6 h et 12 h, la même pour une installation d'un jour à l'autre, différente d'une installation à l'autre. Une panne de cette lecture ne touche jamais le temps réel ; la lecture suivante attend alors le lendemain, et les dernières valeurs sont gardées deux jours.
 
 ### Économies
 
@@ -60,7 +60,7 @@ Lus toutes les demi-heures, à part des autres capteurs : ecojoko calcule ces va
 | Économies sur 12 Mois | € | Différence des deux, négative en cas de surconsommation ; économies en kWh et niveau (1 à 5) en attribut |
 | Économies de la Semaine, du Mois, de l'Année | € | Période en cours ; en attribut, les économies en kWh, les coûts et consommations réels et de référence, et le détail jour par jour, semaine par semaine ou mois par mois (`bars`, non historisé) |
 
-Lus au démarrage de l'intégration, puis une fois par jour, comme le demande ecojoko qui ne les calcule qu'une fois par jour : à une heure tirée entre 6 h et 12 h, la même pour une installation d'un jour à l'autre, différente d'une installation à l'autre. Après un échec, la lecture suivante attend le lendemain, et les dernières valeurs sont gardées deux jours.
+Lus comme l'activité : au démarrage, puis une fois par jour à une heure tirée entre 6 h et 12 h, ecojoko ne les calculant qu'une fois par jour.
 
 
 #### La référence des économies

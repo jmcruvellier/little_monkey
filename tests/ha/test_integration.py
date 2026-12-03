@@ -1566,6 +1566,18 @@ async def test_savings_failure_does_not_stop_the_polls(hass, fake_api):
     assert hass.states.get(WEEK).state == "-0.35"
 
 
+async def test_activity_and_savings_are_read_once_a_day(hass, fake_api):
+    """After their reading at startup, the next one is at their daily time."""
+    entry = add_entry(hass)
+    assert await setup_entry(hass, entry)
+    coordinator = entry.runtime_data
+    for name, kind in (("activity", "activity"), ("savings", "savings")):
+        slow = getattr(coordinator, name)
+        seconds = coordinator.client.seconds_until_daily(kind)
+        assert abs(slow.update_interval.total_seconds() - seconds) < 5, name
+        assert 60 <= seconds <= 24 * 3600, name
+
+
 async def test_savings_in_diagnostics(hass, fake_api):
     """Diagnostics show the state of the savings."""
     entry = add_entry(hass)
