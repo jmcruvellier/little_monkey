@@ -729,6 +729,12 @@
         "duration_out_of_range": {
             "message": "The duration must be between {min} and {max} minutes."
         },
+        "command_too_soon": {
+            "message": "Wait {seconds} more seconds: ecojoko asks for a minute at least between two commands to the same equipment."
+        },
+        "command_no_change": {
+            "message": "The equipment is already in this mode: ecojoko asks to send a command only when it changes the mode."
+        },
         "command_failed": {
             "message": "The command could not be sent to ecojoko: {error}. It may have been applied all the same."
         },

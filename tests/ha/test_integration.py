@@ -1865,8 +1865,11 @@ def heater_device(hass, entry):
         dr.async_get(hass), (DOMAIN, f"{entry.entry_id}_630220"), entry.entry_id)
 
 
-async def test_equipment_mode_select(hass, fake_api):
+async def test_equipment_mode_select(hass, fake_api, monkeypatch):
     """The list pilots the equipment: an hour of forced mode, an absence until midnight."""
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(
+        lm_coordinator, "time", types.SimpleNamespace(monotonic=lambda: clock["now"]))
     fake_api.equipments = [copy.deepcopy(WATER_HEATER)]
     entry = add_entry(hass)
     assert await setup_entry(hass, entry)
@@ -1883,9 +1886,12 @@ async def test_equipment_mode_select(hass, fake_api):
     assert hass.states.get("select.chauffe_eau_control").state == "auto"
     assert hass.states.get("sensor.chauffe_eau_mode").state == "auto"
 
+    # A minute at least between two commands, as ecojoko asks
+    clock["now"] += 60
     await hass.services.async_call(
         "select", "select_option", {"entity_id": "select.chauffe_eau_control", "option": "forced"},
         blocking=True)
+    clock["now"] += 60
     await hass.services.async_call(
         "select", "select_option", {"entity_id": "select.chauffe_eau_control", "option": "absence"},
         blocking=True)
@@ -1941,28 +1947,48 @@ def test_absence_of_the_list_ends_at_midnight():
     assert lm_select.seconds_until_midnight(dt.datetime(2026, 11, 18, 23, 59, 30, tzinfo=paris)) == 60
 
 
-async def test_set_equipment_mode_service(hass, fake_api):
+async def test_set_equipment_mode_service(hass, fake_api, monkeypatch):
     """The service pilots the equipment for any duration."""
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(
+        lm_coordinator, "time", types.SimpleNamespace(monotonic=lambda: clock["now"]))
     fake_api.equipments = [copy.deepcopy(WATER_HEATER), TEMP_HUM_EQUIPMENT]
     entry = add_entry(hass)
     assert await setup_entry(hass, entry)
     device_id = heater_device(hass, entry).id
 
     async def set_mode(**data):
+        # A minute at least between two commands, as ecojoko asks
+        clock["now"] += 60
         await hass.services.async_call(
             DOMAIN, "set_equipment_mode", {"device_id": device_id, **data}, blocking=True)
 
-    await set_mode(mode="forced")
+    # Forced at first: each command changes the mode
+    await set_mode(mode="auto")
     await set_mode(mode="forced", duration=30)
     await set_mode(mode="absence", duration=120)
+    await set_mode(mode="auto")
     until = dt_util.now() + dt.timedelta(days=2)
     await set_mode(mode="absence", until=until.isoformat())
-    await set_mode(mode="auto")
+    await set_mode(mode="forced")
     commands = fake_api.commands
-    assert commands[:3] == [
-        ("630220", "forced", 3600), ("630220", "forced", 1800), ("630220", "absence", 7200)]
-    assert abs(commands[3][2] - 2 * 86400) < 60
-    assert commands[4] == ("630220", "auto", None)
+    assert commands[:4] == [
+        ("630220", "auto", None), ("630220", "forced", 1800), ("630220", "absence", 7200),
+        ("630220", "auto", None)]
+    assert abs(commands[4][2] - 2 * 86400) < 60
+    assert commands[5] == ("630220", "forced", 3600)
+
+    # No new forced mode while forced, and a minute between two commands
+    with pytest.raises(ServiceValidationError):
+        await set_mode(mode="forced", duration=30)
+    clock["now"] += 60
+    await hass.services.async_call(
+        DOMAIN, "set_equipment_mode", {"device_id": device_id, "mode": "auto"}, blocking=True)
+    with pytest.raises(ServiceValidationError):
+        await hass.services.async_call(
+            DOMAIN, "set_equipment_mode", {"device_id": device_id, "mode": "absence",
+                                           "duration": 60}, blocking=True)
+    assert len(fake_api.commands) == 7
 
     with pytest.raises(ServiceValidationError):
         # An absence needs its end
@@ -1982,12 +2008,12 @@ async def test_set_equipment_mode_service(hass, fake_api):
     with pytest.raises(ServiceValidationError):
         await hass.services.async_call(
             DOMAIN, "set_equipment_mode", {"device_id": main.id, "mode": "auto"}, blocking=True)
-    assert len(fake_api.commands) == 5
+    assert len(fake_api.commands) == 7
 
     # ecojoko does not answer: an error, and the equipment is read again
     fake_api.command_error = lm_api.LittleMonkeyApiClientCommunicationError("timeout")
     with pytest.raises(HomeAssistantError):
-        await set_mode(mode="auto")
+        await set_mode(mode="forced")
 
 
 async def test_devices_of_equipments_no_longer_piloted_are_removed(hass, fake_api):
@@ -2009,7 +2035,7 @@ async def test_devices_of_equipments_no_longer_piloted_are_removed(hass, fake_ap
 async def test_measures_of_the_day_of_an_equipment_are_read_less_often(
     hass, fake_api, monkeypatch
 ):
-    """The power curve every third reading, the changes of state every fifth."""
+    """The state every ten minutes with its changes of state, the power curve once an hour."""
     clock = {"now": 1000.0}
     monkeypatch.setattr(
         lm_coordinator, "time", types.SimpleNamespace(monotonic=lambda: clock["now"]))
@@ -2026,24 +2052,50 @@ async def test_measures_of_the_day_of_an_equipment_are_read_less_often(
         await hass.async_block_till_done()
 
     reads = fake_api.equipment_reads
-    await read_at(120)
-    await read_at(240)
-    # The state is read every time, the measures of the day kept
-    assert fake_api.equipment_reads == reads + 2
-    assert fake_api.day_reads == [("power", "switches")]
-    assert coordinator.data["630220"]["day"]["energy"] == 0.97
-    assert coordinator.data["630220"]["day"]["switches"]
-    await read_at(360)
-    assert fake_api.day_reads[-1] == ("power",)
-    await read_at(480)
     await read_at(600)
-    assert fake_api.day_reads[-1] == ("switches",)
-    assert len(fake_api.day_reads) == 3
+    await read_at(1200)
+    # The state and its changes every time, the power curve of the day kept
+    assert fake_api.equipment_reads == reads + 2
+    assert fake_api.day_reads[1:] == [("switches",), ("switches",)]
+    assert coordinator.data["630220"]["day"]["energy"] == 0.97
+    await read_at(3600)
+    assert fake_api.day_reads[-1] == ("power", "switches")
 
-    # After a command, the whole day at once
+    # After a command, the changes of state at once; the power curve waits its hour
     device_id = heater_device(hass, entry).id
+    clock["now"] += 60
     await hass.services.async_call(
         DOMAIN, "set_equipment_mode", {"device_id": device_id, "mode": "auto"}, blocking=True)
+    assert fake_api.day_reads[-1] == ("switches",)
+
+
+async def test_power_curve_of_an_equipment_is_read_only_when_used(
+    hass, fake_api, monkeypatch
+):
+    """Without a sensor of the day enabled nor the card shown, the power curve is not read."""
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(
+        lm_coordinator, "time", types.SimpleNamespace(monotonic=lambda: clock["now"]))
+    fake_api.equipments = [copy.deepcopy(WATER_HEATER)]
+    entry = add_entry(hass)
+    assert await setup_entry(hass, entry)
+    coordinator = entry.runtime_data.equipment
+    registry = er.async_get(hass)
+    for key in ("equipment_energy", "equipment_cost"):
+        entity_id = registry.async_get_entity_id(
+            "sensor", DOMAIN, f"{entry.entry_id}_630220_{key}")
+        registry.async_update_entity(entity_id, disabled_by=er.RegistryEntryDisabler.USER)
+
+    async def read_at(seconds):
+        clock["now"] = 1000.0 + seconds
+        await coordinator.async_refresh()
+        await hass.async_block_till_done()
+
+    await read_at(3600)
+    assert fake_api.day_reads[-1] == ("switches",)
+    # The card of the equipments is shown: the power curve is read again
+    await call_service(hass, "get_equipments")
+    await read_at(4200)
     assert fake_api.day_reads[-1] == ("power", "switches")
 
 

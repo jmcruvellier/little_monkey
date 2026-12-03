@@ -729,6 +729,12 @@
         "duration_out_of_range": {
             "message": "La durée doit être comprise entre {min} et {max} minutes."
         },
+        "command_too_soon": {
+            "message": "Attendez encore {seconds} secondes : ecojoko demande au moins une minute entre deux commandes à un même équipement."
+        },
+        "command_no_change": {
+            "message": "L'équipement est déjà dans ce mode : ecojoko demande de n'envoyer une commande que si elle change le mode."
+        },
         "command_failed": {
             "message": "La commande n'a pas pu être envoyée à ecojoko : {error}. Elle a peut-être été appliquée quand même."
         },

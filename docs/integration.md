@@ -108,7 +108,7 @@ Les équipements non pilotés (capteur d'électricité, sonde…) n'ont pas d'ap
 
 <img src="images/ha/appareil-ecojoko-diagnostic.png" alt="Diagnostics de l'appareil Ecojoko" width="420">
 
-L'état d'un équipement piloté est lu toutes les deux minutes, juste après une commande, et dix secondes après la fin prévue d'un forçage ou d'une absence. Ses mesures du jour sont lues moins souvent : sa courbe de puissance, son énergie et son coût toutes les six minutes, ses changements d'état toutes les dix minutes, et les deux juste après une commande ou la fin d'un forçage. L'intégration ne connaît pas les types d'équipements à l'avance : elle lit les commandes qu'ecojoko reconnaît à chacun, si bien qu'un équipement d'un type inconnu est pris en charge dès qu'il accepte les commandes de pilotage. Un équipement ajouté dans ecojoko apparaît après un rechargement de l'intégration ; l'appareil d'un équipement retiré est supprimé au démarrage suivant.
+Comme le demande ecojoko, l'état d'un équipement piloté est lu toutes les dix minutes, juste après une commande, et dix secondes après la fin prévue d'un forçage ou d'une absence ; ses changements d'état du jour sont lus avec lui. Sa courbe de puissance, son énergie et son coût du jour, coûteux à calculer pour ecojoko, sont lus une fois par heure au plus, et seulement si l'un de ses capteurs Énergie ou Coût du jour est activé ou si la carte Équipements a été affichée dans l'heure. Juste après minuit, ces capteurs restent inconnus jusqu'à la lecture suivante, une heure au plus. L'intégration ne connaît pas les types d'équipements à l'avance : elle lit les commandes qu'ecojoko reconnaît à chacun, si bien qu'un équipement d'un type inconnu est pris en charge dès qu'il accepte les commandes de pilotage. Un équipement ajouté dans ecojoko apparaît après un rechargement de l'intégration ; l'appareil d'un équipement retiré est supprimé au démarrage suivant.
 
 ### Analyse de la conso et Mesures
 
@@ -151,7 +151,7 @@ automation:
           duration: 90
 ```
 
-ecojoko accepte des durées que son application ne propose pas (un forçage de 30 minutes, une absence jusqu'à une heure précise). Si ecojoko ne répond pas, le service renvoie une erreur, mais la commande a pu être appliquée : l'état relu juste après le dit.
+ecojoko accepte des durées que son application ne propose pas (un forçage de 30 minutes, une absence jusqu'à une heure précise). Comme il le demande, une commande n'est envoyée que si elle change le mode (pas de nouveau forçage pendant un forçage, même pour une autre durée) et au moins une minute après la précédente sur le même équipement, y compris depuis une automatisation : sinon le service renvoie une erreur qui l'explique, et rien n'est envoyé. Une commande qui a échoué n'est jamais renvoyée d'elle-même. Si ecojoko ne répond pas, le service renvoie une erreur, mais la commande a pu être appliquée : l'état relu juste après le dit.
 
 ## Les services
 
