@@ -1179,7 +1179,8 @@ class LittleMonkeyApiClient:
         today = get_current_date(TZ)
 
         async def days_of(first):
-            ttl = 3600 if first == today.replace(day=1) else 86400
+            # A past month no longer changes: read once, as ecojoko asks
+            ttl = 3600 if first == today.replace(day=1) else math.inf
             measures = await self.async_cached(
                 ("month_days", first.isoformat()), ttl,
                 lambda: self._async_get_slow(
@@ -1354,7 +1355,9 @@ class LittleMonkeyApiClient:
         ends = {"week": day + dt.timedelta(days=6 - day.weekday()),
                 "month": day.replace(day=calendar.monthrange(day.year, day.month)[1]),
                 "year": day.replace(month=12, day=31)}
-        ttl = 86400 if ends.get(period, today) < today - dt.timedelta(days=1) else 3600
+        past = ends.get(period, today) < today - dt.timedelta(days=1)
+        # A past month (powerstat m6) is read once, as ecojoko asks
+        ttl = (math.inf if period == "month" else 86400) if past else 3600
         measures = await self.async_cached(
             ("energies", period, day.isoformat()), ttl,
             lambda: self.async_get_measures("electricity", period, day))

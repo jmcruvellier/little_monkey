@@ -7,7 +7,8 @@
 - Moins de calculs demandés à ecojoko pour l'énergie, comme il le recommande :
   - l'énergie du jour (`powerstat`) est lue toutes les cinq minutes au lieu de toutes les minutes : ecojoko calcule pour cela toute la semaine en cours. Les capteurs d'énergie, HC/HP et des tranches avancent donc par pas de cinq minutes ;
   - la semaine précédente, qui sert à estimer le prix du kWh, n'est plus relue toutes les six heures, mais une seule fois par semaine ;
-  - l'électricité d'une période passée, dans la carte Mesures, est lue une seule fois, au lieu d'une fois par jour
+  - l'électricité d'une période passée, dans la carte Mesures, est lue une seule fois, au lieu d'une fois par jour ;
+  - les mois passés (`powerstat/m6`) qui servent aux prix d'ecojoko mois par mois (option « Saisir les prix de mon contrat ») et aux économies sur l'année précédente sont lus une seule fois, au lieu d'une fois par jour
 - Température et humidité : lues toutes les cinq minutes au lieu de toutes les deux minutes, comme le demande ecojoko
 - Le contrat (`suppliers`) n'est plus relu toutes les six heures, mais au démarrage de l'intégration, et une fois de plus quand une tranche inconnue apparaît, comme le recommande ecojoko. Pour un autre changement de contrat dans ecojoko, rechargez l'intégration ou redémarrez Home Assistant. Les réglages de la production solaire (prix de rachat du surplus) restent lus toutes les six heures
 - Économies (capteurs et carte « Détail des économies ») : lues au démarrage, puis une fois par jour au lieu de toutes les demi-heures, à une heure tirée entre 6 h et 12 h pour chaque installation, comme le demande ecojoko qui ne les calcule qu'une fois par jour. La carte et les capteurs partagent la même lecture. Après un échec, la lecture suivante attend le lendemain ; les dernières valeurs sont gardées deux jours
