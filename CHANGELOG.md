@@ -4,6 +4,14 @@
 
 ### Changements
 - Moins de requêtes envoyées à ecojoko : la liste des passerelles (`/gateways`) n'est plus lue qu'au démarrage de l'intégration, comme avant la 1.2.8, et non plus toutes les cinq minutes. ecojoko a précisé que cette relecture, ajoutée pour éviter des valeurs figées, maintenait inutilement l'assistant en mode actif, au détriment des autres utilisateurs : hors de ce mode, les mesures restent aussi fréquentes et remontent une fois par minute. Une mise à jour du firmware de l'assistant ou un nouvel équipement est désormais vu au prochain démarrage ou rechargement de l'intégration
+- Moins de calculs demandés à ecojoko pour l'énergie, comme il le recommande :
+  - l'énergie du jour (`powerstat`) est lue toutes les cinq minutes au lieu de toutes les minutes : ecojoko calcule pour cela toute la semaine en cours. Les capteurs d'énergie, HC/HP et des tranches avancent donc par pas de cinq minutes ;
+  - la semaine précédente, qui sert à estimer le prix du kWh, n'est plus relue toutes les six heures, mais une seule fois par semaine ;
+  - l'électricité d'une période passée, dans la carte Mesures, est lue une seule fois jusqu'au prochain démarrage, au lieu d'une fois par jour
+- Le contrat (`suppliers`) n'est plus relu toutes les six heures, mais au démarrage de l'intégration, et une fois de plus quand une tranche inconnue apparaît, comme le recommande ecojoko. Pour un autre changement de contrat dans ecojoko, rechargez l'intégration ou redémarrez Home Assistant. Les réglages de la production solaire (prix de rachat du surplus) restent lus toutes les six heures
+- Économies (capteurs et carte « Détail des économies ») : lues au démarrage, puis une fois par jour au lieu de toutes les demi-heures, à une heure tirée entre 6 h et 12 h pour chaque installation, comme le demande ecojoko qui ne les calcule qu'une fois par jour. La carte et les capteurs partagent la même lecture. Après un échec, la lecture suivante attend le lendemain ; les dernières valeurs sont gardées deux jours
+- Carte Activations : les dernières 48 heures sont relues une fois par jour, à une heure tirée entre 10 h et 18 h, au lieu de toutes les demi-heures ; une page précédente est lue une fois par jour au plus
+- Carte Analyse de la conso : une période passée et l'historique d'une année passée sont lus une seule fois ; la dernière analyse est revérifiée une fois par jour au lieu de toutes les heures, une période pas encore analysée après une heure
 
 ### Corrections
 - Carte Analyse de la conso : les postes « Chauffage » et « Voiture électrique » avaient l'icône l'un de l'autre, et leurs noms en anglais étaient inversés ([#281](https://github.com/jmcruvellier/little_monkey/issues/281))

@@ -234,7 +234,8 @@ class EcojokoPeriodSensor(EcojokoSensor):
 class EcojokoContractSensor(EcojokoSensor):
     """Contract of the installation: its offer, with its details as attributes.
 
-    The contract is read every six hours; the last one is kept meanwhile.
+    The contract is read once, at startup, as ecojoko asks: a new contract
+    is seen at the next startup or reload of the integration.
     """
 
     _attr_entity_category = EntityCategory.DIAGNOSTIC

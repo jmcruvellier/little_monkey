@@ -9,6 +9,7 @@ from __future__ import annotations
 import copy
 import datetime as dt
 import json
+import math
 import types
 
 import voluptuous as vol
@@ -2225,7 +2226,7 @@ async def test_answers_of_the_services_are_shared(hass, fake_api, monkeypatch):
             hass, "get_measures", measure="electricity", period="month", date="2025-03-04")
     assert len(fake_api.analysis_calls) == calls + 3
 
-    # The day is read again after four minutes, the activations after half an hour
+    # The day is read again after four minutes; the activations once a day
     clock["now"] += 240
     await call_service(hass, "get_measures", measure="electricity", period="day")
     await call_service(hass, "get_activations")
@@ -2234,21 +2235,29 @@ async def test_answers_of_the_services_are_shared(hass, fake_api, monkeypatch):
     await call_service(hass, "get_activations")
     await call_service(
         hass, "get_measures", measure="electricity", period="month", date="2025-03-04")
-    # An old month is kept a day
-    assert len(fake_api.analysis_calls) == calls + 5
+    # An old month of electricity is read once
+    assert len(fake_api.analysis_calls) == calls + 4
     diagnostics = await async_get_config_entry_diagnostics(hass, entry)
-    assert diagnostics["client"]["service_cache"]["misses"] == 5
+    assert diagnostics["client"]["service_cache"]["misses"] == 4
 
 
 def test_how_long_an_answer_is_kept():
-    """A period that may still change is kept a few minutes, an old one a day."""
+    """A period that may still change is kept a few minutes, an old one a day.
+
+    Old measures of electricity (powerstat) are read once, as ecojoko asks.
+    """
     today = dt_util.now().astimezone(dt_util.get_time_zone("Europe/Paris")).date()
     seconds = lm_services.cache_seconds
     assert seconds("measures", "day", today) == 240
     assert seconds("measures", "day", today - dt.timedelta(days=1)) == 240
     assert seconds("measures", "day", today - dt.timedelta(days=2)) == 24 * 3600
+    assert seconds("measures", "day", today - dt.timedelta(days=2), once=True) == math.inf
+    assert seconds("measures", "day", today - dt.timedelta(days=1), once=True) == 240
     assert seconds("measures", "year", today) == 240
-    assert seconds("analysis", "week", None) == 3600
+    assert seconds("analysis", "week", None) == 24 * 3600
+    assert seconds("analysis", "week", today - dt.timedelta(days=30)) == math.inf
+    assert seconds("history", "week", today - dt.timedelta(days=30)) == math.inf
+    assert seconds("history", "week", today) == 24 * 3600
     assert seconds("savings", "month", dt.date(2025, 3, 4)) == 24 * 3600
     assert lm_services.period_end("week", dt.date(2026, 11, 18)) == dt.date(2026, 11, 22)
     assert lm_services.period_end("month", dt.date(2024, 2, 10)) == dt.date(2024, 2, 29)

@@ -6,6 +6,7 @@ import contextlib
 import copy
 import datetime as dt
 import json
+import math
 import logging
 import sys
 import types
@@ -1114,15 +1115,14 @@ def test_contract_without_active_flag(api):
     assert client.contract["off_peak_timeslots"] == []
 
 
-def test_contract_is_read_again_after_six_hours(api, monkeypatch):
-    """The contract is read at the first poll, then every six hours."""
+def test_contract_is_read_once_at_startup(api, monkeypatch):
+    """The contract is read at the first poll, never again, as ecojoko asks."""
     clock = fake_clock(api, monkeypatch)
     session = Session()
-    client = make_client(api, session)
-    poll_during(client, clock, 6 * 3600 - 10)
+    client = make_client(api, session, poll=30)
+    poll_during(client, clock, 24 * 3600, step=30)
     assert session.calls.count("suppliers") == 1
-    poll_during(client, clock, 30)
-    assert session.calls.count("suppliers") == 2
+    assert client.contract is not None
 
 
 @pytest.mark.parametrize("answer", [
@@ -1160,15 +1160,18 @@ def test_resale_price_of_the_solar_surplus(api, payload, expected):
     assert api.parse_resale_price(payload) == expected
 
 
-def test_resale_price_is_read_with_the_contract(api, monkeypatch):
-    """The solar settings are read with the contract, every six hours."""
+def test_resale_price_is_read_every_six_hours(api, monkeypatch):
+    """The solar settings are read at startup, then every six hours, apart from the contract."""
     clock = fake_clock(api, monkeypatch)
     session = Session(producer=Response(payload=PRODUCER))
-    client = make_client(api, session)
+    client = make_client(api, session, poll=30)
     run(client.async_get_data())
     assert client.resale_price == 0.04
-    poll_during(client, clock, 600)
+    poll_during(client, clock, 6 * 3600 - 30, step=30)
     assert session.calls.count("producer") == 1
+    poll_during(client, clock, 60, step=30)
+    assert session.calls.count("producer") == 2
+    assert session.calls.count("suppliers") == 1
 
 
 @pytest.mark.parametrize("answer", [
@@ -1303,7 +1306,7 @@ def simulate(api, monkeypatch, poll, temphum=True, gateways=GATEWAYS,
 @pytest.mark.parametrize("poll", [3, 5, 10, 15, 20, 30, 60])
 def test_every_statistic_is_refreshed(api, monkeypatch, poll):
     """Whatever the poll interval, no statistic is left behind."""
-    client, times, _ = simulate(api, monkeypatch, poll)
+    client, times, _ = simulate(api, monkeypatch, poll, duration=1200)
     for name in STAT_APIS:
         calls = times[name]
         assert len(calls) >= 3, name
@@ -1317,15 +1320,17 @@ def test_every_statistic_is_refreshed(api, monkeypatch, poll):
 
 
 def test_statistics_are_read_at_their_own_pace(api, monkeypatch):
-    """Energies every minute, temperature and humidity every two minutes.
+    """Energies every five minutes, temperature and humidity every two minutes.
 
     With the default poll of 30 s, a statistic due at the next poll is read
     then, not one poll later.
     """
-    _, times, _ = simulate(api, monkeypatch, 30, duration=1200)
-    for name, delay in (("powerstat", 60), ("tempstat", 120), ("humstat", 120)):
+    _, times, _ = simulate(api, monkeypatch, 30, duration=1800)
+    for name, delay in (("powerstat", 300), ("tempstat", 120), ("humstat", 120)):
         gaps = [later - earlier for earlier, later in zip(times[name], times[name][1:])]
-        assert all(delay <= gap <= delay + 2 for gap in gaps), (name, gaps)
+        assert gaps, name
+        assert all(delay - api.CONF_API_STAT_MARGIN <= gap <= delay + 5 for gap in gaps), (
+            name, gaps)
 
 
 @pytest.mark.parametrize("poll", [3, 5, 10])
@@ -1337,10 +1342,67 @@ def test_short_poll_spreads_the_statistics(api, monkeypatch, poll):
 
 def test_temphum_option_off(api, monkeypatch):
     """Temperature and humidity are not requested without the option."""
-    _, times, _ = simulate(api, monkeypatch, 5, temphum=False)
+    _, times, _ = simulate(api, monkeypatch, 5, temphum=False, duration=1200)
     assert times["tempstat"] == []
     assert times["humstat"] == []
-    assert len(times["powerstat"]) > 10
+    assert len(times["powerstat"]) >= 4
+
+
+def previous_week_reads(session, today):
+    """Return how many times the week before a day was requested."""
+    week_before = (today - dt.timedelta(days=7)).isoformat()
+    return sum(f"/powerstat/w/{week_before}" in url for _m, url, _k in session.requests)
+
+
+def test_week_before_is_read_once(api, monkeypatch):
+    """The week before no longer changes: it is read once."""
+    today = dt.date(2026, 12, 3)
+    monkeypatch.setattr(api, "get_current_date", lambda timezone: today)
+    clock = fake_clock(api, monkeypatch)
+    session = Session()
+    client = make_client(api, session, poll=30)
+    poll_during(client, clock, 24 * 3600, step=30)
+    assert previous_week_reads(session, today) == 1
+
+
+def test_week_before_is_read_again_the_next_week(api, monkeypatch):
+    """A new week makes another week the week before: it is read, once."""
+    today = {"date": dt.date(2026, 12, 3)}
+    monkeypatch.setattr(api, "get_current_date", lambda timezone: today["date"])
+    clock = fake_clock(api, monkeypatch)
+    session = Session()
+    client = make_client(api, session, poll=30)
+    poll_during(client, clock, 60, step=30)
+    # A Friday of the next week: its week before is not read at the date of a poll
+    today["date"] = dt.date(2026, 12, 11)
+    poll_during(client, clock, 60, step=30)
+    assert previous_week_reads(session, dt.date(2026, 12, 3)) == 1
+    assert previous_week_reads(session, dt.date(2026, 12, 11)) == 1
+
+
+def test_failed_week_before_is_tried_again_ten_minutes_later(api, monkeypatch):
+    """A week before that could not be read is tried again ten minutes later."""
+    today = dt.date(2026, 12, 3)
+    monkeypatch.setattr(api, "get_current_date", lambda timezone: today)
+    clock = fake_clock(api, monkeypatch)
+    week_before = (today - dt.timedelta(days=7)).isoformat()
+    session = Session()
+    answers = {"failed": False}
+
+    def powerstat_answer():
+        if not answers["failed"] and session.requests and week_before in session.requests[-1][1]:
+            answers["failed"] = True
+            return Response(status=503)
+        return Response(payload=powerstat())
+
+    session.routes["powerstat"] = powerstat_answer
+    client = make_client(api, session, poll=30)
+    poll_during(client, clock, 570, step=30)
+    assert previous_week_reads(session, today) == 1
+    poll_during(client, clock, 60, step=30)
+    assert previous_week_reads(session, today) == 2
+    poll_during(client, clock, 3600, step=30)
+    assert previous_week_reads(session, today) == 2
 
 
 def test_no_temphum_device(api, monkeypatch):
@@ -1621,6 +1683,63 @@ def test_unknown_bands_of_a_new_contract(api):
     assert client.unknown_bands is None
     run(client.async_get_data())
     assert client.unknown_bands == {8: "HP Semaine", 9: "HC Semaine"}
+
+
+def test_new_unknown_band_reads_the_contract_again(api, monkeypatch):
+    """A band unknown for the first time since startup reads the contract once more."""
+    clock = fake_clock(api, monkeypatch)
+    known = [{"id": 2, "label": "Heures Pleines", "kwh": 2.9},
+             {"id": 3, "label": "Heures Creuses", "kwh": 4.09}]
+    session = Session(powerstat=Response(payload=powerstat(subconsumption=known)))
+    client = make_client(api, session, hchp=True, poll=30)
+    poll_during(client, clock, 3600, step=30)
+    assert session.calls.count("suppliers") == 1
+    # A new contract: its bands appear in the energy of the day
+    session.routes["powerstat"] = Response(payload=powerstat(subconsumption=[
+        *known, {"id": 8, "label": "HP Semaine", "kwh": 1.2}]))
+    poll_during(client, clock, 3600, step=30)
+    assert client.unknown_bands == {8: "HP Semaine"}
+    assert session.calls.count("suppliers") == 2
+    # Still unknown: not read again
+    poll_during(client, clock, 3600, step=30)
+    assert session.calls.count("suppliers") == 2
+
+
+def test_bands_unknown_at_startup_do_not_read_the_contract_again(api, monkeypatch):
+    """Bands already unknown at startup are not new: the contract is read once."""
+    clock = fake_clock(api, monkeypatch)
+    session = Session(powerstat=Response(payload=powerstat(subconsumption=[
+        {"id": 8, "label": "HP Semaine", "kwh": 6.43}])))
+    client = make_client(api, session, hchp=True, poll=30)
+    poll_during(client, clock, 3600, step=30)
+    assert client.unknown_bands == {8: "HP Semaine"}
+    assert session.calls.count("suppliers") == 1
+
+
+def test_cache_duration_may_depend_on_the_answer(api, monkeypatch):
+    """An answer may set how long it is kept, as an analysis not ready yet."""
+    clock = fake_clock(api, monkeypatch)
+    client = make_client(api, Session())
+    reads = []
+
+    async def read():
+        reads.append(1)
+        return {"available": len(reads) > 1}
+
+    def seconds(answer):
+        return math.inf if answer["available"] else 3600
+
+    async def scenario():
+        await client.async_cached("key", seconds, read)
+        clock["now"] += 3599
+        await client.async_cached("key", seconds, read)
+        clock["now"] += 2
+        await client.async_cached("key", seconds, read)
+        clock["now"] += 10 ** 9
+        return await client.async_cached("key", seconds, read)
+
+    assert run(scenario()) == {"available": True}
+    assert len(reads) == 2
 
 
 @pytest.mark.parametrize(("hchp", "expected"), [
@@ -1908,11 +2027,53 @@ def test_savings_of_a_period_not_read_leave_the_others(api, savings_day):
     values = run(client.async_get_savings())
     assert values["year"] is None
     assert values["week"]["savings"] == WEEK["savings"]
-    # All of them failing is an error of the savings, as before
+    # All of them failing is an error of the savings, as before (the
+    # periods read are kept for the day: they are forgotten here)
     del session.routes["savingstat/y"]
     session.routes["savingstat"] = Response(status=500)
+    client._service_cache.clear()
     with pytest.raises(api.LittleMonkeyApiClientError):
         run(client.async_get_savings())
+
+
+def test_savings_of_the_periods_are_read_once_a_day(api, savings_day):
+    """The savings of the week, month and year are kept until the next daily reading."""
+    session = Session()
+    client = make_client(api, session)
+    run(client.async_get_data())
+    run(client.async_get_savings())
+    run(client.async_get_savings())
+    assert session.calls.count("savingstat") == 3
+    # savings/m/12 is read by each reading of the sensors
+    assert session.calls.count("savings/m") == 2
+
+
+def test_daily_time_is_drawn_in_its_window_for_each_installation(api):
+    """The time of the daily reading is stable for a gateway and in its window."""
+    client = make_client(api, Session())
+    times = set()
+    for gateway in range(50):
+        client._gateway_id = gateway
+        savings = client.daily_time("savings")
+        activations = client.daily_time("activations")
+        assert dt.time(6) <= savings < dt.time(12)
+        assert dt.time(10) <= activations < dt.time(18)
+        assert client.daily_time("savings") == savings
+        times.add(savings)
+    # Spread over the installations
+    assert len(times) > 30
+
+
+def test_seconds_until_the_daily_reading(api):
+    """The next reading is today when its time is still to come, else tomorrow."""
+    client = make_client(api, Session())
+    client._gateway_id = 1
+    at = client.daily_time("savings")
+    tz = api.TZ
+    before = dt.datetime.combine(dt.date(2026, 12, 3), at, tz) - dt.timedelta(hours=1)
+    after = dt.datetime.combine(dt.date(2026, 12, 3), at, tz) + dt.timedelta(hours=1)
+    assert client.seconds_until_daily("savings", before) == 3600
+    assert client.seconds_until_daily("savings", after) == 23 * 3600
 
 
 # --- Analysis of the consumption
