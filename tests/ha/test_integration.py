@@ -2375,15 +2375,13 @@ async def test_answers_of_the_services_are_shared(hass, fake_api, monkeypatch):
 def test_how_long_an_answer_is_kept():
     """A period that may still change is kept a few minutes, an old one a day.
 
-    Old measures of electricity (powerstat) are read once, as ecojoko asks.
+    Old measures, analyses and histories are read once, as ecojoko asks.
     """
     today = dt_util.now().astimezone(dt_util.get_time_zone("Europe/Paris")).date()
     seconds = lm_services.cache_seconds
     assert seconds("measures", "day", today) == 240
     assert seconds("measures", "day", today - dt.timedelta(days=1)) == 240
-    assert seconds("measures", "day", today - dt.timedelta(days=2)) == 24 * 3600
-    assert seconds("measures", "day", today - dt.timedelta(days=2), once=True) == math.inf
-    assert seconds("measures", "day", today - dt.timedelta(days=1), once=True) == 240
+    assert seconds("measures", "day", today - dt.timedelta(days=2)) == math.inf
     assert seconds("measures", "year", today) == 240
     assert seconds("analysis", "week", None) == 24 * 3600
     assert seconds("analysis", "week", today - dt.timedelta(days=30)) == math.inf

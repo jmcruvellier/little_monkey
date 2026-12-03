@@ -132,11 +132,11 @@ def _loaded_entry(hass: HomeAssistant, entry_id: str | None):
 CACHE_RECENT = {"measures": 240, "history": 24 * 3600, "analysis": 24 * 3600}
 CACHE_PAST = 24 * 3600
 # The answers of an older period that ecojoko asks to read once, since they
-# no longer change: the measures of electricity (powerstat) of the card
-# Mesures, the analysis and the history of a category. The cache keeps the
-# 200 most recent answers
+# no longer change: the measures of the card Mesures (electricity,
+# temperature and humidity), the analysis and the history of a category.
+# The cache keeps the 200 most recent answers
 CACHE_PAST_ONCE = math.inf
-CACHE_ONCE = {"history", "analysis"}
+CACHE_ONCE = {"measures", "history", "analysis"}
 # A period not analysed yet is asked again after this many seconds
 CACHE_ANALYSIS_PENDING = 3600
 
@@ -152,17 +152,14 @@ def period_end(period: str, day: dt.date) -> dt.date:
     return day
 
 
-def cache_seconds(
-    kind: str, period: str, day: dt.date | None, once: bool = False
-) -> float:
+def cache_seconds(kind: str, period: str, day: dt.date | None) -> float:
     """Return how long the answer of a service for a period is kept.
 
-    Without a day, the latest period: it may still change. With `once`, an
-    older period is read once.
+    Without a day, the latest period: it may still change.
     """
     yesterday = get_current_date(TZ) - dt.timedelta(days=1)
     if day is not None and period_end(period, day) < yesterday:
-        return CACHE_PAST_ONCE if once or kind in CACHE_ONCE else CACHE_PAST
+        return CACHE_PAST_ONCE if kind in CACHE_ONCE else CACHE_PAST
     return CACHE_RECENT[kind]
 
 
@@ -273,7 +270,7 @@ async def _async_get_measures(hass: HomeAssistant, call: ServiceCall) -> Service
         hass, call, lambda client: client.async_get_measures(measure, period, day),
         CONF_USE_MEASURES_FEATURE,
         (("measures", measure, period, day),
-         cache_seconds("measures", period, day, once=measure == "electricity")))
+         cache_seconds("measures", period, day)))
     return {"measure": measure, "period": period, "date": day.isoformat(), **measures}
 
 
