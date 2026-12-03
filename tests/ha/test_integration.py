@@ -2069,6 +2069,31 @@ async def test_measures_of_the_day_of_an_equipment_are_read_less_often(
     assert fake_api.day_reads[-1] == ("switches",)
 
 
+async def test_energy_of_the_day_of_an_equipment_starts_again_at_midnight(
+    hass, fake_api, monkeypatch
+):
+    """On a new day, before its power curve is read, the energy and cost of the day are zero."""
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(
+        lm_coordinator, "time", types.SimpleNamespace(monotonic=lambda: clock["now"]))
+    fake_api.equipments = [copy.deepcopy(WATER_HEATER)]
+    entry = add_entry(hass)
+    assert await setup_entry(hass, entry)
+    coordinator = entry.runtime_data.equipment
+    assert coordinator.data["630220"]["day"]["energy"] == 0.97
+
+    tomorrow = lm_coordinator.get_current_date(lm_coordinator.TZ) + dt.timedelta(days=1)
+    monkeypatch.setattr(lm_coordinator, "get_current_date", lambda timezone: tomorrow)
+    clock["now"] += 600
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    # The changes of state of the new day are read, not yet its power curve
+    assert fake_api.day_reads[-1] == ("switches",)
+    day = coordinator.data["630220"]["day"]
+    assert day["date"] == tomorrow.isoformat()
+    assert (day["energy"], day["cost"], day["power"]) == (0.0, 0.0, [])
+
+
 async def test_power_curve_of_an_equipment_is_read_only_when_used(
     hass, fake_api, monkeypatch
 ):

@@ -500,6 +500,12 @@ class LittleMonkeyEquipmentCoordinator(LittleMonkeySlowCoordinator):
             if day.get("date", today.isoformat()) == last.get("date"):
                 # The parts not read now keep their last values of the day
                 day = {**last, **day}
+            elif last.get("date") is not None and "power" not in parts:
+                # A new day whose power curve is not read yet: its energy
+                # and cost start again from zero, as the other energies
+                day = {"date": today.isoformat(), **day}
+                if equipment.get("measures"):
+                    day = {"energy": 0.0, "cost": 0.0, "power": [], **day}
             return {**fresh, "day": day}, parts
 
         equipments = await asyncio.gather(*(read(equipment) for equipment in self.piloted()))
