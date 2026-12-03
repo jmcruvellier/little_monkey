@@ -457,6 +457,25 @@ async def test_unavailable_when_api_fails_then_recovers(hass, fake_api):
         assert hass.states.get(REALTIME).state == "640"
 
 
+async def test_failed_polls_wait_longer_each_time(hass, fake_api):
+    """After failed polls in a row the interval doubles, up to two minutes, as ecojoko asks."""
+    entry = add_entry(hass)
+    assert await setup_entry(hass, entry)
+    coordinator = entry.runtime_data
+    fake_api.data_error = lm_api.LittleMonkeyApiClientCommunicationError("down")
+    intervals = []
+    for _ in range(7):
+        await coordinator.async_refresh()
+        await hass.async_block_till_done()
+        intervals.append(coordinator.update_interval.total_seconds())
+    assert intervals == [5, 10, 20, 40, 80, 120, 120]
+
+    fake_api.data_error = None
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert coordinator.update_interval.total_seconds() == 5
+
+
 async def test_unexpected_answer_is_not_a_brief_failure(hass, fake_api):
     """Only communication failures keep the last values."""
     entry = add_entry(hass)

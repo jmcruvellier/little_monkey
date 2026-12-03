@@ -122,6 +122,13 @@ CONF_API_STAT_TIMEOUT = 15
 # A communication failure shorter than this many seconds keeps the last
 # values instead of making the sensors unavailable
 CONF_API_FAILURE_GRACE = 120
+# After an error, the next reading waits at least its usual delay, and twice
+# longer at each new error in a row, as ecojoko asks (12/2026), up to so
+# many seconds: the real-time consumption; the statistics of the day and the
+# piloted equipments; the contract and the week before
+CONF_API_REALTIME_BACKOFF_MAX = 120
+CONF_API_STAT_BACKOFF_MAX = 1800
+CONF_API_CONTRACT_BACKOFF_MAX = 3600
 # The contract of the installation is read once, at startup, as ecojoko
 # asks: it changes a few times in years, and a new one is seen at the next
 # startup or reload. While its reading fails, it is tried again after this

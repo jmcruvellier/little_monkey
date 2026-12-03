@@ -1145,6 +1145,65 @@ def test_contract_failure_is_not_an_error(api, monkeypatch, answer):
     assert session.calls.count("suppliers") == 2
 
 
+def test_retry_delay_doubles_after_each_failure(api):
+    """At least the usual delay after an error, twice longer at each new one, up to a limit."""
+    retry_delay = sys.modules[api.__package__ + ".utils"].retry_delay
+    assert [retry_delay(600, failures, 3600) for failures in range(6)] == [
+        600, 600, 1200, 2400, 3600, 3600]
+    # A limit shorter than the usual delay keeps the usual delay
+    assert retry_delay(600, 3, 120) == 600
+
+
+def test_contract_failures_wait_longer_each_time(api, monkeypatch):
+    """A contract that keeps failing is tried again after 10, 20, 40 minutes, then every hour."""
+    clock = fake_clock(api, monkeypatch)
+    session = Session(suppliers=Response(status=500))
+    client = make_client(api, session, poll=30)
+    times = []
+
+    async def scenario():
+        for _ in range(5 * 3600 // 30):
+            before = session.calls.count("suppliers")
+            await client.async_get_data()
+            if session.calls.count("suppliers") > before:
+                times.append(clock["now"] - 1000.0)
+            clock["now"] += 30
+
+    run(scenario())
+    gaps = [later - earlier for earlier, later in zip(times, times[1:])]
+    assert gaps[:4] == [600, 1200, 2400, 3600]
+    assert all(gap == 3600 for gap in gaps[3:])
+
+
+def test_failing_statistic_waits_longer_each_time(api, monkeypatch):
+    """The energy of the day failing is read again after 5, 10, 20 minutes, then every 30."""
+    today = dt.date(2026, 12, 3)
+    monkeypatch.setattr(api, "get_current_date", lambda timezone: today)
+    clock = fake_clock(api, monkeypatch)
+    session = Session(powerstat=Response(status=503))
+    client = make_client(api, session, poll=30)
+    times = []
+
+    async def scenario():
+        for _ in range(3 * 3600 // 30):
+            before = len(session.requests)
+            await client.async_get_data()
+            if any(f"/powerstat/w/{today.isoformat()}" in url
+                   for _m, url, _k in session.requests[before:]):
+                times.append(clock["now"] - 1000.0)
+            clock["now"] += 30
+
+    run(scenario())
+    gaps = [later - earlier for earlier, later in zip(times, times[1:])]
+    assert gaps[:4] == [300, 600, 1200, 1800]
+    assert all(gap == 1800 for gap in gaps[3:])
+    # A success brings the usual delay back
+    session.routes["powerstat"] = Response(payload=powerstat())
+    run(scenario())
+    assert client._stat_failures["powerstat"] == 0
+    assert client._stat_delay("powerstat") == 300
+
+
 @pytest.mark.parametrize(("payload", "expected"), [
     (PRODUCER, 0.04),
     # Surplus not sold, or no solar panels

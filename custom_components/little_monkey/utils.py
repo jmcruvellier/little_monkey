@@ -204,3 +204,13 @@ def round_value(value, digits=2):
     if isinstance(value, bool) or not isinstance(value, int | float):
         return value
     return round(value, digits)
+
+
+def retry_delay(delay, failures, longest):
+    """Return the seconds before the next reading of an API after failures in a row.
+
+    As ecojoko asks (12/2026): at least the usual delay after an error, and
+    twice longer at each new error in a row, up to `longest`. Without a
+    failure, the usual delay.
+    """
+    return min(delay * 2 ** max(failures - 1, 0), max(longest, delay))

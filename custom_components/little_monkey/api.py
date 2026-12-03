@@ -21,7 +21,9 @@ from .const import (
     CONF_API_STAT_REFRESH,
     CONF_API_STAT_SPREAD,
     CONF_API_STAT_TIMEOUT,
+    CONF_API_CONTRACT_BACKOFF_MAX,
     CONF_API_CONTRACT_RETRY,
+    CONF_API_STAT_BACKOFF_MAX,
     CONF_API_PRODUCER_REFRESH,
     ECOJOKO_ACTIVITY_URL,
     ECOJOKO_LOGIN_URL,
@@ -34,6 +36,7 @@ from .utils import (
     get_current_date,
     get_paris_timezone,
     finite_number,
+    retry_delay,
     round_value)
 from .tariff import (
     OFF_PEAK,
@@ -1042,6 +1045,11 @@ class LittleMonkeyApiClient:
         self._bands_seen_unknown = None
         # Monotonic time the week before may be tried again after a failure
         self._previous_week_due = None
+        # Failures in a row of the contract, of the week before and of each
+        # statistic: each one waits longer before the next reading
+        self._contract_failures = 0
+        self._previous_week_failures = 0
+        self._stat_failures = {}
         # Labels of the bands counted in neither HC nor HP, logged once
         self._unclassified_bands = set()
         # Bands of the day not configured {id: label}, None until the
@@ -2519,7 +2527,7 @@ class LittleMonkeyApiClient:
             if name not in self._stat_tasks
             and (self._last_stat_refresh[name] is None
                  or now - self._last_stat_refresh[name]
-                 >= CONF_API_STAT_REFRESH[name] - margin)
+                 >= self._stat_delay(name) - margin)
         ]
         # Oldest first, the ones never called before the others
         due.sort(key=lambda name: -math.inf
@@ -2587,8 +2595,10 @@ class LittleMonkeyApiClient:
         if refresh_producer:
             self._producer_due = now + CONF_API_PRODUCER_REFRESH
         if refresh_previous_week:
-            # Tried again a bit later if it fails
-            self._previous_week_due = now + CONF_API_CONTRACT_RETRY
+            # Tried again a bit later if it fails, later at each failure
+            self._previous_week_due = now + retry_delay(
+                CONF_API_CONTRACT_RETRY, self._previous_week_failures + 1,
+                CONF_API_CONTRACT_BACKOFF_MAX)
 
         # The real-time consumption first, then the statistics
         tasks = [asyncio.ensure_future(self.fetch_data(apis[0]))]
@@ -2757,9 +2767,11 @@ class LittleMonkeyApiClient:
                 continue
             if error is not None:
                 self._warn_once(name, error)
+                self._stat_failures[stat] = self._stat_failures.get(stat, 0) + 1
                 continue
             payload, _cookies = task.result()
             if payload is None:
+                self._stat_failures[stat] = self._stat_failures.get(stat, 0) + 1
                 continue
             try:
                 if stat == "powerstat":
@@ -2768,8 +2780,16 @@ class LittleMonkeyApiClient:
                     self._parse_climate_stat(stat, payload)
             except PARSE_ERRORS as exception:
                 self._warn_once(name, exception)
+                self._stat_failures[stat] = self._stat_failures.get(stat, 0) + 1
             else:
                 self._clear_warning(name)
+                self._stat_failures[stat] = 0
+
+    def _stat_delay(self, stat) -> float:
+        """Return the seconds between two readings of a statistic, longer after failures."""
+        return retry_delay(
+            CONF_API_STAT_REFRESH[stat], self._stat_failures.get(stat, 0),
+            CONF_API_STAT_BACKOFF_MAX)
 
     def _parse_climate_stat(self, stat, payload) -> None:
         """Update the temperature or humidity from its statistics of the day."""
@@ -2792,7 +2812,10 @@ class LittleMonkeyApiClient:
         The contract is not needed for the energy values: a failure is
         logged and the contract read again a bit later.
         """
-        self._contract_due = now + CONF_API_CONTRACT_RETRY
+        # Tried again a bit later if it fails, later at each failure
+        self._contract_failures += 1
+        self._contract_due = now + retry_delay(
+            CONF_API_CONTRACT_RETRY, self._contract_failures, CONF_API_CONTRACT_BACKOFF_MAX)
         if payload is None:
             return
         try:
@@ -2801,6 +2824,7 @@ class LittleMonkeyApiClient:
             self._warn_once(name, exception)
             return
         self._clear_warning(name)
+        self._contract_failures = 0
         self._contract = contract
         # Read once: a new contract is seen at the next startup or reload
         self._contract_due = math.inf
@@ -2817,13 +2841,16 @@ class LittleMonkeyApiClient:
     def _parse_previous_week(self, payload, today, name) -> None:
         """Keep the costs of the bands of the week before, for their prices."""
         if payload is None:
+            self._previous_week_failures += 1
             return
         try:
             self._add_day_costs(payload['stat'], today)
         except PARSE_ERRORS as exception:
             self._warn_once(name, exception)
+            self._previous_week_failures += 1
         else:
             self._clear_warning(name)
+            self._previous_week_failures = 0
             self._previous_week_read = _monday(today - dt.timedelta(days=7))
             # The next week before is read as soon as it comes
             self._previous_week_due = None
