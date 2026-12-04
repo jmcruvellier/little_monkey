@@ -2029,6 +2029,13 @@ class LittleMonkeyApiClient:
             # No content: a period without data yet, the month on its first
             # days. Another answer that is not JSON stays an error
             return empty_savings(period, day)
+        stat = payload.get("stat") if isinstance(payload, dict) else None
+        if isinstance(payload, dict) and (
+            not isinstance(stat, dict) or not isinstance(stat.get("period"), dict)
+        ):
+            # JSON without a period yet (stat or stat.period null): on the
+            # first days of a month ecojoko may also answer this way
+            return empty_savings(period, day)
         try:
             savings = parse_savingstat(payload, get_current_date(TZ))
         except PARSE_ERRORS as exception:
