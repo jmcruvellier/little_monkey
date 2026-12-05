@@ -68,6 +68,9 @@
                     "name": "Nome",
                     "username": "Nome de utilizador",
                     "password": "Palavra-passe"
+                },
+                "data_description": {
+                    "password": "Deixe vazio para manter a palavra-passe atual."
                 }
             },
             "bands": {

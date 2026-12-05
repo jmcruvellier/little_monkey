@@ -90,8 +90,15 @@ SUBSCRIPTION_SELECTOR = selector.NumberSelector(selector.NumberSelectorConfig(
     min=0, max=1000, step=0.01, mode=NumberSelectorMode.BOX, unit_of_measurement="€"))
 
 
-def _account_schema(defaults: Mapping[str, Any]) -> vol.Schema:
-    """Return the schema of the first screen: the ecojoko account."""
+def _account_schema(defaults: Mapping[str, Any], keep_password: bool = False) -> vol.Schema:
+    """Return the schema of the first screen: the ecojoko account.
+
+    The password is never a default: the form is sent to the browser, which
+    would get it in clear. With keep_password (the options), it may be left
+    empty to keep the saved one.
+    """
+    password = (
+        vol.Optional(CONF_PASSWORD) if keep_password else vol.Required(CONF_PASSWORD))
     return vol.Schema(
         {
             vol.Required(CONF_NAME, default=defaults.get(CONF_NAME, "")): cv.string,
@@ -100,9 +107,7 @@ def _account_schema(defaults: Mapping[str, Any]) -> vol.Schema:
             ): selector.TextSelector(
                 selector.TextSelectorConfig(type=selector.TextSelectorType.TEXT)
             ),
-            vol.Required(
-                CONF_PASSWORD, default=defaults.get(CONF_PASSWORD, "")
-            ): PASSWORD_SELECTOR,
+            password: PASSWORD_SELECTOR,
         }
     )
 
@@ -694,12 +699,17 @@ class EcojokoOptionsFlowHandler(_BandsSteps, config_entries.OptionsFlow):
             ):
                 # As the setup, which refuses the same account twice
                 _errors = {"base": "already_configured"}
+            # Left empty, the saved password is kept: it is never sent to
+            # the browser, and checked again with the account
+            account = dict(user_input)
+            if not account.get(CONF_PASSWORD):
+                account[CONF_PASSWORD] = self._config_entry.data.get(CONF_PASSWORD, "")
             if not _errors:
                 _errors, contract, found, complete = await _async_validate(
-                    self.hass, user_input, discover=True
+                    self.hass, account, discover=True
                 )
             if not _errors:
-                self._data = {**self._config_entry.data, **user_input}
+                self._data = {**self._config_entry.data, **account}
                 self._init_bands(
                     self._config_entry.data.get(CONF_TARIFF_BANDS) or [],
                     contract,
@@ -713,7 +723,7 @@ class EcojokoOptionsFlowHandler(_BandsSteps, config_entries.OptionsFlow):
             step_id="init",
             # Keep what the user typed when the form is shown again
             data_schema=self.add_suggested_values_to_schema(
-                _account_schema(self._config_entry.data), user_input
+                _account_schema(self._config_entry.data, keep_password=True), user_input
             ),
             errors=_errors,
         )
