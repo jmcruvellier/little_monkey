@@ -15,6 +15,7 @@
 - Carte Analyse de la conso : une période passée et l'historique d'une année passée sont lus une seule fois ; la dernière analyse est revérifiée une fois par jour au lieu de toutes les heures, une période pas encore analysée après une heure
 
 ### Corrections
+- Sécurité : les options de l'intégration ne renvoient plus au navigateur le mot de passe ecojoko enregistré, qui y figurait en clair comme valeur par défaut du champ ([GHSA-hhjv-j8m2-8gj3](https://github.com/jmcruvellier/little_monkey/security/advisories/GHSA-hhjv-j8m2-8gj3)). Laissé vide, le champ garde le mot de passe actuel
 - Carte Analyse de la conso : les postes « Chauffage » et « Voiture électrique » avaient l'icône l'un de l'autre, et leurs noms en anglais étaient inversés ([#281](https://github.com/jmcruvellier/little_monkey/issues/281))
 - Carte Analyse de la conso : plus d'erreur dans le journal de Home Assistant à l'ouverture de l'historique d'un poste, pendant sa lecture
 - Économies : au début de chaque mois, tous les capteurs d'économies (12 mois, semaine, mois, année) devenaient indisponibles. Tant qu'ecojoko n'a pas de données pour le nouveau mois, il répond sans contenu, ce que l'intégration prenait pour une erreur de toutes les économies. Le mois sans données est désormais vide (capteur « Économies du mois » inconnu), et la semaine, l'année et les 12 mois restent disponibles. De même, une période qui ne peut pas être lue ne rend plus les autres indisponibles
