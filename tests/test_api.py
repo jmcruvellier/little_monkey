@@ -3387,6 +3387,29 @@ def test_prices_of_the_first_days_of_a_month(api, monkeypatch):
     assert run(client._async_month_prices(dt.date(2026, 12, 1))) == {2: 0.2, 3: 0.15}
 
 
+def test_past_months_of_prices_are_read_once(api, monkeypatch):
+    """A past month no longer changes: read once; the current one again after an hour."""
+    monkeypatch.setattr(api, "get_current_date", lambda _tz: dt.date(2026, 12, 3))
+    clock = fake_clock(api, monkeypatch)
+    client = make_client(api, Session())
+    paths = []
+
+    async def get_slow(_name, path, _parse):
+        paths.append(path)
+        if path.endswith("2026-12-01"):
+            return month_of_costs(dt.date(2026, 12, 1), dt.date(2026, 12, 3), {2: 0.2, 3: 0.15})
+        return month_of_costs(dt.date(2026, 11, 1), dt.date(2026, 11, 30), {2: 0.2, 3: 0.15})
+
+    client._async_get_slow = get_slow
+    run(client._async_month_prices(dt.date(2026, 12, 1)))
+    assert sorted(paths) == ["powerstat/m6/2026-11-01", "powerstat/m6/2026-12-01"]
+    # Two days later: the current month again, never the past one
+    clock["now"] += 2 * 86400
+    run(client._async_month_prices(dt.date(2026, 12, 1)))
+    assert paths.count("powerstat/m6/2026-11-01") == 1
+    assert paths.count("powerstat/m6/2026-12-01") == 2
+
+
 def test_off_peak_hours_of_the_contract(api):
     """A time is in the off-peak hours of the contract or not, across midnight too."""
     off_peak_at = tariff_module(api).off_peak_at
