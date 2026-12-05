@@ -89,6 +89,9 @@
                     "name": "Name",
                     "username": "Username",
                     "password": "Password"
+                },
+                "data_description": {
+                    "password": "Leave empty to keep the current password."
                 }
             },
             "bands": {
