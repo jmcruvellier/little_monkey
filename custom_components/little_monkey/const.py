@@ -143,14 +143,19 @@ CONF_API_ACTIVITY_GRACE = 3600
 # as ecojoko asks (see DAILY_WINDOWS in api.py); their last values are kept
 # two days of failures
 CONF_API_DAILY_GRACE = 2 * 24 * 3600
-# Piloted equipments (water heater...): their state is read every two
-# minutes, with the timeout and grace of the activity. Their power curve of
-# the day is read every third time, their changes of state of the day every
-# fifth time: they never changed in an hour (11/2026). Both are read again
-# after a command and at the end of a forced mode or of an absence
-CONF_API_EQUIPMENT_REFRESH = 120
-CONF_API_EQUIPMENT_POWER_REFRESH = 360
+# Piloted equipments (water heater...), as ecojoko asks (12/2026): their
+# state is read every ten minutes, with the timeout and grace of the
+# activity, and again just after a command and at the end of a forced mode
+# or of an absence. Their changes of state of the day are read with their
+# state. Their power curve, energy and cost of the day, costly for ecojoko,
+# are read once an hour at most, and only while a sensor of the day of the
+# equipment is enabled or the card of the equipments was shown in the hour
+CONF_API_EQUIPMENT_REFRESH = 600
+CONF_API_EQUIPMENT_POWER_REFRESH = 3600
 CONF_API_EQUIPMENT_SWITCHES_REFRESH = 600
+# Seconds at least between two commands to the same equipment, as ecojoko
+# asks, from an automation too
+CONF_API_COMMAND_SPACING = 60
 
 # URLs
 ECOJOKO_LOGIN_URL = "https://service.ecojoko.com/login"

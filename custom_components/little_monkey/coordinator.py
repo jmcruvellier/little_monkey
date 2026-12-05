@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import time
 from datetime import timedelta
 
@@ -11,7 +12,9 @@ from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
     UpdateFailed,
 )
-from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
+from homeassistant.exceptions import (
+    ConfigEntryAuthFailed, HomeAssistantError, ServiceValidationError)
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.event import async_call_later
 from homeassistant.util import dt as dt_util
@@ -26,6 +29,7 @@ from .api import (
 from .const import (
     CONF_API_ACTIVITY_GRACE,
     CONF_API_ACTIVITY_REFRESH,
+    CONF_API_COMMAND_SPACING,
     CONF_API_EQUIPMENT_POWER_REFRESH,
     CONF_API_EQUIPMENT_REFRESH,
     CONF_API_EQUIPMENT_SWITCHES_REFRESH,
@@ -397,9 +401,10 @@ class LittleMonkeyEquipmentCoordinator(LittleMonkeySlowCoordinator):
     """Fetch the piloted equipments: their state and their measures of the day.
 
     The list of the equipments comes with the list of the gateways, read
-    at startup; the state of a piloted one is read more often, and
-    right after a command. Its measures of the day are read less often than
-    its state, by part, and again after a command and on a new day.
+    at startup; the state of a piloted one is read every ten minutes, and
+    right after a command. Its changes of state of the day are read with
+    its state; its power curve of the day once an hour at most, and only
+    while it is used (see CONF_API_EQUIPMENT_REFRESH).
     """
 
     KIND = "equipment"
@@ -424,17 +429,61 @@ class LittleMonkeyEquipmentCoordinator(LittleMonkeySlowCoordinator):
         # the day, by equipment, and whether all of them are read next time
         self._day_reads = {}
         self._read_whole_day = False
+        # Monotonic time the card of the equipments was last shown, and of
+        # the last command sent to each equipment
+        self._card_seen = None
+        self._last_commands = {}
+
+    def card_shown(self) -> None:
+        """Note that the card of the equipments asked for them."""
+        self._card_seen = time.monotonic()
+
+    def day_pending(self, equipment_id) -> bool:
+        """Tell whether the power curve of the day of an equipment waits for a reading.
+
+        It was not read in the last hour, since nothing used it: the card,
+        just shown, gets it at the next reading of the state.
+        """
+        last = self._day_reads.get(str(equipment_id), {}).get("power")
+        return last is None or (
+            time.monotonic() - last >= CONF_API_EQUIPMENT_POWER_REFRESH + self.REFRESH)
+
+    def _power_used(self, equipment_id, now) -> bool:
+        """Tell whether the power curve of the day of an equipment is used.
+
+        By the card of the equipments, shown in the last hour, or by an
+        enabled sensor of the energy or the cost of its day. A sensor not
+        created yet will be, enabled.
+        """
+        if self._card_seen is not None and now - self._card_seen < CONF_API_EQUIPMENT_POWER_REFRESH:
+            return True
+        registry = er.async_get(self.hass)
+        for key in ("equipment_energy", "equipment_cost"):
+            entity_id = registry.async_get_entity_id(
+                "sensor", DOMAIN, f"{self.config_entry.entry_id}_{equipment_id}_{key}")
+            if entity_id is None or not registry.async_get(entity_id).disabled:
+                return True
+        return False
 
     def _day_parts(self, equipment_id, day, now, whole) -> list:
-        """Return the parts of the measures of the day to read now."""
+        """Return the parts of the measures of the day to read now.
+
+        The changes of state are read again after a command, at the end of
+        a mode and on a new day; the power curve only after its delay, and
+        while it is used.
+        """
         last = ((self.data or {}).get(equipment_id) or {}).get("day") or {}
         reads = self._day_reads.get(equipment_id, {})
-        if whole or last.get("date") != day.isoformat():
-            return list(self.DAY_REFRESH)
-        return [
-            part for part, refresh in self.DAY_REFRESH.items()
-            if part not in reads or now - reads[part] >= refresh - self.DAY_MARGIN
-        ]
+        new_day = last.get("date") != day.isoformat()
+        parts = []
+        for part, refresh in self.DAY_REFRESH.items():
+            due = part not in reads or now - reads[part] >= refresh - self.DAY_MARGIN
+            if part == "power":
+                if due and self._power_used(equipment_id, now):
+                    parts.append(part)
+            elif due or whole or new_day:
+                parts.append(part)
+        return parts
 
     def piloted(self) -> list:
         """Return the equipments of the gateway that can be piloted."""
@@ -461,6 +510,12 @@ class LittleMonkeyEquipmentCoordinator(LittleMonkeySlowCoordinator):
             if day.get("date", today.isoformat()) == last.get("date"):
                 # The parts not read now keep their last values of the day
                 day = {**last, **day}
+            elif last.get("date") is not None and "power" not in parts:
+                # A new day whose power curve is not read yet: its energy
+                # and cost start again from zero, as the other energies
+                day = {"date": today.isoformat(), **day}
+                if equipment.get("measures"):
+                    day = {"energy": 0.0, "cost": 0.0, "power": [], **day}
             return {**fresh, "day": day}, parts
 
         equipments = await asyncio.gather(*(read(equipment) for equipment in self.piloted()))
@@ -506,9 +561,27 @@ class LittleMonkeyEquipmentCoordinator(LittleMonkeySlowCoordinator):
     async def async_command(self, equipment_id, mode, seconds=None) -> None:
         """Pilot an equipment, then read it again to show its new state.
 
-        It is read again even when the command failed: ecojoko may have
-        applied it without answering in time.
+        As ecojoko asks, a command is sent only when it changes the mode (no
+        new forced mode while forced), a minute at least after the last one
+        to the same equipment, and never sent again by itself after a
+        failure. It is read again even when the command failed: ecojoko may
+        have applied it without answering in time.
         """
+        equipment_id = str(equipment_id)
+        now = time.monotonic()
+        last = self._last_commands.get(equipment_id)
+        if last is not None and now - last < CONF_API_COMMAND_SPACING:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="command_too_soon",
+                translation_placeholders={
+                    "seconds": str(math.ceil(CONF_API_COMMAND_SPACING - (now - last)))},
+            )
+        state = ((self.data or {}).get(equipment_id) or {}).get("state") or {}
+        if state.get("mode") is not None and state["mode"] == mode:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="command_no_change")
+        self._last_commands[equipment_id] = now
         try:
             await self.client.async_send_equipment_command(equipment_id, mode, seconds)
         except LittleMonkeyApiClientError as exception:

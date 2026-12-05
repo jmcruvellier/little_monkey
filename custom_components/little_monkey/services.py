@@ -303,15 +303,18 @@ async def _async_get_equipments(
     """Return the equipments of the installation, as last read.
 
     Every equipment has its status and its controls. A piloted one also has
-    its state and its measures of today, read every two minutes and after a
-    command, and the id of its Home Assistant device. Nothing is read from
-    ecojoko: the answer is immediate.
+    its state and its measures of today, read every ten minutes (the power
+    curve once an hour, while used) and after a command, and the id of its
+    Home Assistant device. Nothing is read from ecojoko: the answer is
+    immediate, and tells that the card uses the measures of the day.
     """
     entry = _loaded_entry(hass, call.data.get(ATTR_CONFIG_ENTRY_ID))
     # Without the option of the equipments, the card asks to turn it on
     if not option_enabled(entry, CONF_USE_EQUIPMENT_FEATURE):
         return {"enabled": False, "equipments": []}
     coordinator = entry.runtime_data
+    # The card shows the measures of the day: they are read while it is used
+    coordinator.equipment.card_shown()
     piloted = coordinator.equipment.data or {}
     registry = dr.async_get(hass)
     equipments = []
@@ -322,6 +325,11 @@ async def _async_get_equipments(
             **piloted.get(equipment["id"], equipment),
             "device_id": None if device is None else device.id,
             "entities": equipment_entities(hass, entry.entry_id, equipment),
+            # Its measures of the day wait for the next reading: not read
+            # while nothing used them
+            "day_pending": bool(
+                equipment["id"] in piloted and equipment.get("measures")
+                and coordinator.equipment.day_pending(equipment["id"])),
         })
     return {"enabled": True, "equipments": equipments}
 

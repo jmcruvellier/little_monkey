@@ -680,6 +680,12 @@
         "duration_out_of_range": {
             "message": "A duração deve estar entre {min} e {max} minutos."
         },
+        "command_too_soon": {
+            "message": "Aguarde mais {seconds} segundos: a ecojoko pede pelo menos um minuto entre dois comandos ao mesmo equipamento."
+        },
+        "command_no_change": {
+            "message": "O equipamento já está neste modo: a ecojoko pede para enviar um comando apenas quando ele muda o modo."
+        },
         "command_failed": {
             "message": "O comando não pôde ser enviado à ecojoko: {error}. Pode ter sido aplicado mesmo assim."
         },
