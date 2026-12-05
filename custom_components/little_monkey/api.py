@@ -64,6 +64,10 @@ REQUEST_SOURCE: ContextVar[str] = ContextVar("little_monkey_request_source", def
 REQUEST_TIMES_KEPT = 20
 # Answers of the services kept for the cards, browsers and automations
 SERVICE_CACHE_SIZE = 200
+# The most recent of them kept in the storage of Home Assistant over a
+# restart, up to this many bytes of JSON, as ecojoko asks not to read again
+# what was read (12/2026)
+STORED_CACHE_BYTES = 500_000
 # Data that ecojoko computes once a day is read once a day, at a time drawn
 # for each installation in this window of hours (Paris), as ecojoko asks
 # (12/2026): the savings and the activity after it has computed the day
@@ -349,6 +353,18 @@ def _year_before(day):
         return day.replace(year=day.year - 1)
     except ValueError:
         return day.replace(year=day.year - 1, day=28)
+
+
+def _encode_key(key) -> list:
+    """Return the key of an answer of a service as JSON data: dates as such."""
+    return [{"date": part.isoformat()} if isinstance(part, dt.date) else part for part in key]
+
+
+def _decode_key(parts) -> tuple:
+    """Return the key of an answer of a service from _encode_key."""
+    return tuple(
+        dt.date.fromisoformat(part["date"]) if isinstance(part, dict) else part
+        for part in parts)
 
 
 def _monday(day):
@@ -1063,6 +1079,8 @@ class LittleMonkeyApiClient:
         # answers served from the cache or read, for the diagnostics
         self._service_cache = OrderedDict()
         self._service_reads = {}
+        # Called when something worth keeping over a restart was read
+        self.on_change = None
         self._service_hits = 0
         self._service_misses = 0
         # Number of logins since the start, for the diagnostics
@@ -2324,6 +2342,7 @@ class LittleMonkeyApiClient:
         answer = await read()
         seconds = ttl(answer) if callable(ttl) else ttl
         self._service_cache[key] = (time.monotonic() + seconds, answer)
+        self._changed()
         self._service_cache.move_to_end(key)
         while len(self._service_cache) > SERVICE_CACHE_SIZE:
             self._service_cache.popitem(last=False)
@@ -2641,6 +2660,79 @@ class LittleMonkeyApiClient:
             await asyncio.wait(pending, timeout=max(remaining, 0))
         self._use_statistics()
 
+    def _changed(self) -> None:
+        """Tell that something worth keeping over a restart was read."""
+        if self.on_change is not None:
+            self.on_change()
+
+    def export_state(self) -> dict:
+        """Return what was read and is kept over a restart, as JSON data.
+
+        The answers of the services still valid, the most recent first up to
+        STORED_CACHE_BYTES, with their end in wall time; the week before and
+        the costs of its days, for the price of a kWh.
+        """
+        now = time.monotonic()
+        wall = dt.datetime.now(dt.UTC).timestamp()
+        entries, size = [], 0
+        for key, (expires, answer) in reversed(self._service_cache.items()):
+            if expires <= now:
+                continue
+            try:
+                text = json.dumps({
+                    "key": _encode_key(key),
+                    "expires": None if math.isinf(expires) else wall + expires - now,
+                    "answer": answer,
+                })
+            except (TypeError, ValueError):
+                continue
+            if size + len(text) > STORED_CACHE_BYTES:
+                break
+            size += len(text)
+            entries.append(json.loads(text))
+        return {
+            "cache": entries[::-1],
+            "previous_week": (
+                None if self._previous_week_read is None
+                else self._previous_week_read.isoformat()),
+            "day_costs": {
+                day: {str(band): list(values) for band, values in bands.items()}
+                for day, bands in self._day_costs.items()},
+        }
+
+    def import_state(self, state) -> None:
+        """Take back what was kept over a restart by export_state.
+
+        An answer whose time is over is left out; something that cannot be
+        read back is ignored, and read from ecojoko as usual.
+        """
+        if not isinstance(state, dict):
+            return
+        now = time.monotonic()
+        wall = dt.datetime.now(dt.UTC).timestamp()
+        for entry in state.get("cache") or []:
+            try:
+                if not isinstance(entry["key"], list):
+                    continue
+                key = _decode_key(entry["key"])
+                expires = entry["expires"]
+                expires = math.inf if expires is None else now + float(expires) - wall
+                if expires > now:
+                    self._service_cache[key] = (expires, entry["answer"])
+            except (KeyError, TypeError, ValueError):
+                continue
+        while len(self._service_cache) > SERVICE_CACHE_SIZE:
+            self._service_cache.popitem(last=False)
+        try:
+            week = state.get("previous_week")
+            if week:
+                self._previous_week_read = dt.date.fromisoformat(week)
+            self._day_costs.update({
+                day: {int(band): tuple(values) for band, values in bands.items()}
+                for day, bands in (state.get("day_costs") or {}).items()})
+        except (AttributeError, TypeError, ValueError):
+            self._previous_week_read = None
+
     def cancel_statistics(self) -> None:
         """Stop reading the statistics in the background, on unload."""
         for task, _name, _day in self._stat_tasks.values():
@@ -2732,6 +2824,7 @@ class LittleMonkeyApiClient:
             self._previous_week_read = _monday(today - dt.timedelta(days=7))
             # The next week before is read as soon as it comes
             self._previous_week_due = None
+            self._changed()
 
     def _add_day_costs(self, stat, today) -> None:
         """Keep the energy and cost of the bands of the days of a statistics response."""

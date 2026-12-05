@@ -1617,6 +1617,35 @@ async def test_activity_and_savings_are_read_once_a_day(hass, fake_api):
         assert 60 <= seconds <= 24 * 3600, name
 
 
+async def test_daily_readings_are_kept_over_a_restart(hass, fake_api):
+    """The activity and the savings read today are not read again after a reload."""
+    entry = add_entry(hass)
+    assert await setup_entry(hass, entry)
+    activity, savings = fake_api.activity_calls, fake_api.savings_calls
+    assert activity == 1 and savings == 1
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert (fake_api.activity_calls, fake_api.savings_calls) == (activity, savings)
+    assert hass.states.get(SAVINGS).state == "-3"
+    assert hass.states.get(WEEK).state == "-0.35"
+    # The next reading waits for the daily time
+    coordinator = entry.runtime_data
+    seconds = coordinator.client.seconds_until_daily("savings")
+    assert abs(coordinator.savings.update_interval.total_seconds() - seconds) < 5
+
+
+async def test_old_daily_readings_are_read_again_after_a_restart(hass, fake_api):
+    """A reading of an earlier day is read again at startup."""
+    entry = add_entry(hass)
+    assert await setup_entry(hass, entry)
+    coordinator = entry.runtime_data
+    coordinator.activity._read_at -= 2 * 24 * 3600
+    coordinator.savings._read_at -= 2 * 24 * 3600
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert (fake_api.activity_calls, fake_api.savings_calls) == (2, 2)
+
+
 async def test_savings_in_diagnostics(hass, fake_api):
     """Diagnostics show the state of the savings."""
     entry = add_entry(hass)

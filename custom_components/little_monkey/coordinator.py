@@ -319,8 +319,12 @@ class LittleMonkeySlowCoordinator(DataUpdateCoordinator):
         """Initialize."""
         self.config_entry = entry
         self.client = client
-        # Monotonic time of the last successful reading
+        # Monotonic time of the last successful reading, and its wall time
+        # (seconds since the epoch), kept over a restart
         self._last_success = None
+        self._read_at = None
+        # Called when a reading worth keeping over a restart succeeded
+        self.on_change = None
         super().__init__(
             hass=hass,
             logger=LOGGER,
@@ -361,7 +365,40 @@ class LittleMonkeySlowCoordinator(DataUpdateCoordinator):
                 return self.data
             raise UpdateFailed(exception) from exception
         self._last_success = time.monotonic()
+        self._read_at = dt_util.utcnow().timestamp()
+        if self.on_change is not None:
+            self.on_change()
         return data
+
+    def export_state(self) -> dict | None:
+        """Return the last daily reading, kept over a restart, None for none."""
+        if self.DAILY is None or self.data is None or self._read_at is None:
+            return None
+        return {"read_at": self._read_at, "data": self.data}
+
+    def restore(self, state) -> bool:
+        """Take back the daily reading kept over a restart, when it is still the latest.
+
+        As ecojoko asks, what was read in the current day, since the last
+        daily time, is not read again: its values come back and the next
+        reading waits for the daily time. Returns whether it was taken back.
+        """
+        if self.DAILY is None or not isinstance(state, dict):
+            return False
+        try:
+            read_at = float(state["read_at"])
+            data = state["data"]
+        except (KeyError, TypeError, ValueError):
+            return False
+        now = dt_util.utcnow().timestamp()
+        seconds = self.client.seconds_until_daily(self.DAILY)
+        if data is None or not now + seconds - 24 * 3600 <= read_at <= now:
+            return False
+        self._read_at = read_at
+        self._last_success = time.monotonic() - (now - read_at)
+        self.update_interval = timedelta(seconds=seconds)
+        self.async_set_updated_data(data)
+        return True
 
 
 def paris_now():

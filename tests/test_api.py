@@ -1742,6 +1742,61 @@ def test_cache_duration_may_depend_on_the_answer(api, monkeypatch):
     assert len(reads) == 2
 
 
+def test_state_is_kept_over_a_restart(api, monkeypatch):
+    """The answers still valid and the week before come back after a restart."""
+    today = dt.date(2026, 12, 3)
+    monkeypatch.setattr(api, "get_current_date", lambda timezone: today)
+    session = Session()
+    client = make_client(api, session, poll=30)
+    run(client.async_get_data())
+    changes = []
+    client.on_change = lambda: changes.append(1)
+
+    async def fill():
+        await client.async_cached(("measures", "electricity", "month", dt.date(2025, 3, 1)),
+                                  math.inf, lambda: asyncio.sleep(0, {"bars": [1]}))
+        await client.async_cached(("analysis", "week", None), 3600,
+                                  lambda: asyncio.sleep(0, {"available": True}))
+        await client.async_cached(("gone",), 0, lambda: asyncio.sleep(0, {}))
+
+    run(fill())
+    assert changes
+    state = json.loads(json.dumps(client.export_state()))
+    assert [entry["key"] for entry in state["cache"]] == [
+        ["measures", "electricity", "month", {"date": "2025-03-01"}],
+        ["analysis", "week", None]]
+    assert state["previous_week"] == "2026-11-23"
+
+    # A new client, after a restart: nothing is read again
+    restarted = make_client(api, session, poll=30)
+    restarted.import_state(state)
+    reads = []
+
+    async def again():
+        return [
+            await restarted.async_cached(("measures", "electricity", "month", dt.date(2025, 3, 1)),
+                                         math.inf, lambda: reads.append(1)),
+            await restarted.async_cached(("analysis", "week", None), 3600, lambda: reads.append(1)),
+        ]
+
+    assert run(again()) == [{"bars": [1]}, {"available": True}]
+    assert reads == []
+    calls = len(session.requests)
+    run(restarted.async_get_data())
+    # The week before is not read again the same week
+    assert not any("/powerstat/w/2026-11-26" in url for _m, url, _k in session.requests[calls:])
+    assert restarted._day_costs == client._day_costs
+
+
+def test_state_that_cannot_be_read_back_is_ignored(api):
+    """A damaged or empty state reads ecojoko as usual."""
+    client = make_client(api, Session())
+    client.import_state(None)
+    client.import_state({"cache": [{"key": "oops"}, {"nothing": 1}], "previous_week": "not a day"})
+    assert client._previous_week_read is None
+    assert len(client._service_cache) == 0
+
+
 @pytest.mark.parametrize(("hchp", "expected"), [
     (True, {}),
     (False, {}),

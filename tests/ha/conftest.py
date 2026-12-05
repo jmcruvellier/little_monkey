@@ -161,6 +161,7 @@ class FakeApi:
         self.activity_calls = 0
         # Savings of the account, or the error to raise
         self.savings = copy.deepcopy(SAVINGS)
+        self.savings_calls = 0
         self.savings_error = None
         # Savings of the past periods asked for: (period, day)
         self.savings_periods = []
@@ -222,6 +223,7 @@ def fake_api():
         return dict(state.activity)
 
     async def get_savings(self):
+        state.savings_calls += 1
         if state.savings_error:
             raise state.savings_error
         return copy.deepcopy(state.savings)
