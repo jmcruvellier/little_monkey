@@ -103,11 +103,11 @@ def tariff_periods(data):
 # APIs
 CONF_API_TIMEOUT = 3
 # Seconds between two readings of each statistic, apart from the poll
-# interval. ecojoko updates the energies of the day about every minute, but
-# its powerstat API computes the whole week: it asks for five minutes at
-# least (12/2026). The temperature and the humidity are updated about every
-# two minutes (measured over an hour on two installations, 11/2026)
-CONF_API_STAT_REFRESH = {"powerstat": 300, "tempstat": 120, "humstat": 120}
+# interval, as ecojoko asks (12/2026): five minutes for each. It updates
+# the energies of the day about every minute, but its powerstat API
+# computes the whole week; it measures the temperature and the humidity
+# every two minutes
+CONF_API_STAT_REFRESH = {"powerstat": 300, "tempstat": 300, "humstat": 300}
 # A statistic is read at the first poll that comes this close to its delay,
 # at most half the poll interval: the polls do not fall exactly on it
 CONF_API_STAT_MARGIN = 5

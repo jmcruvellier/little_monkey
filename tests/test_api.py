@@ -1320,13 +1320,13 @@ def test_every_statistic_is_refreshed(api, monkeypatch, poll):
 
 
 def test_statistics_are_read_at_their_own_pace(api, monkeypatch):
-    """Energies every five minutes, temperature and humidity every two minutes.
+    """Energies, temperature and humidity every five minutes, as ecojoko asks.
 
     With the default poll of 30 s, a statistic due at the next poll is read
     then, not one poll later.
     """
     _, times, _ = simulate(api, monkeypatch, 30, duration=1800)
-    for name, delay in (("powerstat", 300), ("tempstat", 120), ("humstat", 120)):
+    for name, delay in (("powerstat", 300), ("tempstat", 300), ("humstat", 300)):
         gaps = [later - earlier for earlier, later in zip(times[name], times[name][1:])]
         assert gaps, name
         assert all(delay - api.CONF_API_STAT_MARGIN <= gap <= delay + 5 for gap in gaps), (
