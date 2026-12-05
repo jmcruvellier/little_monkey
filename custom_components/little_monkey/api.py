@@ -6,11 +6,13 @@ import calendar
 from collections import OrderedDict, deque
 from contextvars import ContextVar
 import copy
+import hashlib
 import datetime as dt
 import json
 import math
 import socket
 import time
+from functools import partial
 import aiohttp
 from .const import (
     CONF_API_ACTIVITY_TIMEOUT,
@@ -19,8 +21,8 @@ from .const import (
     CONF_API_STAT_REFRESH,
     CONF_API_STAT_SPREAD,
     CONF_API_STAT_TIMEOUT,
-    CONF_API_CONTRACT_REFRESH,
     CONF_API_CONTRACT_RETRY,
+    CONF_API_PRODUCER_REFRESH,
     ECOJOKO_ACTIVITY_URL,
     ECOJOKO_LOGIN_URL,
     ECOJOKO_GATEWAYS_URL,
@@ -62,6 +64,11 @@ REQUEST_SOURCE: ContextVar[str] = ContextVar("little_monkey_request_source", def
 REQUEST_TIMES_KEPT = 20
 # Answers of the services kept for the cards, browsers and automations
 SERVICE_CACHE_SIZE = 200
+# Data that ecojoko computes once a day is read once a day, at a time drawn
+# for each installation in this window of hours (Paris), as ecojoko asks
+# (12/2026): the savings after it has computed the day before, the
+# activations after 10:00
+DAILY_WINDOWS = {"savings": (6, 12), "activations": (10, 18)}
 
 TZ = get_paris_timezone()
 
@@ -342,6 +349,11 @@ def _year_before(day):
         return day.replace(year=day.year - 1)
     except ValueError:
         return day.replace(year=day.year - 1, day=28)
+
+
+def _monday(day):
+    """Return the Monday of the week of a day."""
+    return day - dt.timedelta(days=day.weekday())
 
 
 def _date_of(text):
@@ -992,6 +1004,9 @@ class LittleMonkeyApiClient:
         # the estimation of the price of a kWh; the exact prices when
         # ecojoko gives them (with a water heater it pilots)
         self._day_costs = {}
+        # Monday of the week before, once its costs are read: a past week
+        # no longer changes, ecojoko asks to read it once
+        self._previous_week_read = None
         self._exact_prices = None
         # ecojoko's price of a kWh of each band, month by month, estimated
         # from the days of each month: {first day of the month: {band id: €}}
@@ -1001,8 +1016,16 @@ class LittleMonkeyApiClient:
         self.tariff_weeks_missed = 0
 
         # Internal
-        # Monotonic time the contract is due to be read again
+        # Monotonic time the contract is due: at startup, then again only
+        # while its reading fails (never once it is read)
         self._contract_due = None
+        # Monotonic time the solar settings are due to be read again
+        self._producer_due = None
+        # Bands not configured met since startup: a new one makes the
+        # contract read again. None before the first energies of the day
+        self._bands_seen_unknown = None
+        # Monotonic time the week before may be tried again after a failure
+        self._previous_week_due = None
         # Labels of the bands counted in neither HC nor HP, logged once
         self._unclassified_bands = set()
         # Bands of the day not configured {id: label}, None until the
@@ -2217,8 +2240,11 @@ class LittleMonkeyApiClient:
                 f"Unexpected data from API savings: {exception!r}"
             ) from exception
         today = get_current_date(TZ)
+        # Shared with the card of the details of the savings: read once a day
         periods = await asyncio.gather(*(
-            self.async_get_savings_period(period, today)
+            self.async_cached(
+                ("savings", period, today), self.seconds_until_daily("savings"),
+                partial(self.async_get_savings_period, period, today))
             for period in SAVINGS_PERIODS), return_exceptions=True)
         errors = [result for result in periods if isinstance(result, BaseException)]
         if len(errors) == len(periods):
@@ -2240,23 +2266,45 @@ class LittleMonkeyApiClient:
             LOGGER.debug("Energy of the last 12 months not read: %r", exception)
         return data
 
+    def daily_time(self, kind) -> dt.time:
+        """Return the time of the day the data of a kind is read, in Paris.
+
+        Drawn in its window of DAILY_WINDOWS from the gateway: the same for
+        an installation from one startup to the next, spread over the
+        installations.
+        """
+        start, end = DAILY_WINDOWS[kind]
+        digest = hashlib.sha256(f"{self._gateway_id}:{kind}".encode()).digest()
+        minute = start * 60 + int.from_bytes(digest[:4], "big") % ((end - start) * 60)
+        return dt.time(minute // 60, minute % 60)
+
+    def seconds_until_daily(self, kind, now=None) -> float:
+        """Return the seconds until the next daily reading of a kind of data."""
+        now = now or dt.datetime.now(TZ)
+        at = dt.datetime.combine(now.date(), self.daily_time(kind), now.tzinfo)
+        if at <= now:
+            at = dt.datetime.combine(
+                now.date() + dt.timedelta(days=1), self.daily_time(kind), now.tzinfo)
+        return max((at - now).total_seconds(), 60)
+
     async def async_cached(self, key, ttl, read):
         """Return the answer of a service, read at most once every `ttl` seconds.
 
         The answer is shared by the cards, the browsers and the automations
         that ask for the same data: the same requests at the same time wait
         for a single reading. A failure is not kept. Each caller gets its
-        own copy of the answer.
+        own copy of the answer. `ttl` may be a function of the answer, that
+        returns its seconds.
         """
         cached = self._service_cache.get(key)
-        if cached is not None and time.monotonic() - cached[0] < ttl:
+        if cached is not None and time.monotonic() < cached[0]:
             self._service_cache.move_to_end(key)
             self._service_hits += 1
             return copy.deepcopy(cached[1])
         task = self._service_reads.get(key)
         if task is None:
             self._service_misses += 1
-            task = asyncio.ensure_future(self._async_fill_cache(key, read))
+            task = asyncio.ensure_future(self._async_fill_cache(key, ttl, read))
             self._service_reads[key] = task
 
             def done(task):
@@ -2271,10 +2319,11 @@ class LittleMonkeyApiClient:
         # A caller that gives up does not stop the reading for the others
         return copy.deepcopy(await asyncio.shield(task))
 
-    async def _async_fill_cache(self, key, read):
+    async def _async_fill_cache(self, key, ttl, read):
         """Read the answer of a service and keep it, the least recent out first."""
         answer = await read()
-        self._service_cache[key] = (time.monotonic(), answer)
+        seconds = ttl(answer) if callable(ttl) else ttl
+        self._service_cache[key] = (time.monotonic() + seconds, answer)
         self._service_cache.move_to_end(key)
         while len(self._service_cache) > SERVICE_CACHE_SIZE:
             self._service_cache.popitem(last=False)
@@ -2473,9 +2522,18 @@ class LittleMonkeyApiClient:
         start = asyncio.get_running_loop().time()
         now = time.monotonic()
         stats_to_call = self._stats_to_call(now)
-        #   - Contract, read rarely: it changes a few times in years
+        #   - Contract, read once at startup, as ecojoko asks
         refresh_contract = (
             self._contract_due is None or now >= self._contract_due)
+        #   - Solar settings, for the price of the surplus sold
+        refresh_producer = (
+            self._producer_due is None or now >= self._producer_due)
+        #   - The week before, for the price of a kWh: once a week, since a
+        #     past week no longer changes
+        previous_week = current_date - dt.timedelta(days=7)
+        refresh_previous_week = (
+            self._previous_week_read != _monday(previous_week)
+            and (self._previous_week_due is None or now >= self._previous_week_due))
 
         powermeterurl = f"/{self._gateway_id}/device/{self._power_meter_id}"
         temphumurl = f"/{self._gateway_id}/device/{self._temp_hum_id}"
@@ -2497,16 +2555,18 @@ class LittleMonkeyApiClient:
                      "url": ECOJOKO_GATEWAY_URL + f"/{self._gateway_id}"
                      "/suppliers",
                      "call": refresh_contract})
-        # The week before, with the contract: for the price of a kWh
-        previous_week = (current_date - dt.timedelta(days=7)).strftime('%Y-%m-%d')
         apis.append({"name": "powerstat (w-1)",
                      "url": ECOJOKO_GATEWAY_URL + powermeterurl +
-                     f"/powerstat/w/{previous_week}",
-                     "call": refresh_contract})
-        # The solar production, with the contract: the price of the surplus
+                     f"/powerstat/w/{previous_week.isoformat()}",
+                     "call": refresh_previous_week})
         apis.append({"name": "producer",
                      "url": ECOJOKO_GATEWAY_URL + f"/{self._gateway_id}/producer",
-                     "call": refresh_contract})
+                     "call": refresh_producer})
+        if refresh_producer:
+            self._producer_due = now + CONF_API_PRODUCER_REFRESH
+        if refresh_previous_week:
+            # Tried again a bit later if it fails
+            self._previous_week_due = now + CONF_API_CONTRACT_RETRY
 
         # The real-time consumption first, then the statistics
         tasks = [asyncio.ensure_future(self.fetch_data(apis[0]))]
@@ -2567,7 +2627,9 @@ class LittleMonkeyApiClient:
         # Contract
         if refresh_contract:
             self._parse_contract(results[1], now, apis[1]['name'])
+        if refresh_previous_week:
             self._parse_previous_week(results[2], current_date, apis[2]['name'])
+        if refresh_producer:
             self._parse_producer(results[3])
 
         # The statistics that answer within the usual timeout are used by
@@ -2645,7 +2707,8 @@ class LittleMonkeyApiClient:
             return
         self._clear_warning(name)
         self._contract = contract
-        self._contract_due = now + CONF_API_CONTRACT_REFRESH
+        # Read once: a new contract is seen at the next startup or reload
+        self._contract_due = math.inf
 
     def _parse_producer(self, payload) -> None:
         """Keep the price of the solar surplus sold, from the solar settings."""
@@ -2666,6 +2729,9 @@ class LittleMonkeyApiClient:
             self._warn_once(name, exception)
         else:
             self._clear_warning(name)
+            self._previous_week_read = _monday(today - dt.timedelta(days=7))
+            # The next week before is read as soon as it comes
+            self._previous_week_due = None
 
     def _add_day_costs(self, stat, today) -> None:
         """Keep the energy and cost of the bands of the days of a statistics response."""
@@ -2718,6 +2784,14 @@ class LittleMonkeyApiClient:
             # would have no sensor: the user did not want them
             and (self._use_hchp is True or band_id not in TOTAL_BANDS)
         }
+        # A band unknown for the first time since startup may come from a
+        # new contract: the contract is read again, once, as ecojoko asks
+        unknown = set(self._unknown_bands)
+        if self._bands_seen_unknown is None:
+            self._bands_seen_unknown = unknown
+        elif unknown - self._bands_seen_unknown:
+            self._bands_seen_unknown |= unknown
+            self._contract_due = time.monotonic()
         self._band_values = {
             key: round_value(value) for key, value in values.items()}
         if self._use_hchp is True:

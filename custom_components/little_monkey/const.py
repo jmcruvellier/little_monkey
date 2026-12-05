@@ -103,10 +103,11 @@ def tariff_periods(data):
 # APIs
 CONF_API_TIMEOUT = 3
 # Seconds between two readings of each statistic, apart from the poll
-# interval. Measured over an hour on two installations (11/2026): ecojoko
-# updates the energies of the day about every minute, the temperature and
-# the humidity about every two minutes
-CONF_API_STAT_REFRESH = {"powerstat": 60, "tempstat": 120, "humstat": 120}
+# interval. ecojoko updates the energies of the day about every minute, but
+# its powerstat API computes the whole week: it asks for five minutes at
+# least (12/2026). The temperature and the humidity are updated about every
+# two minutes (measured over an hour on two installations, 11/2026)
+CONF_API_STAT_REFRESH = {"powerstat": 300, "tempstat": 120, "humstat": 120}
 # A statistic is read at the first poll that comes this close to its delay,
 # at most half the poll interval: the polls do not fall exactly on it
 CONF_API_STAT_MARGIN = 5
@@ -121,10 +122,14 @@ CONF_API_STAT_TIMEOUT = 15
 # A communication failure shorter than this many seconds keeps the last
 # values instead of making the sensors unavailable
 CONF_API_FAILURE_GRACE = 120
-# The contract of the installation is read again after this many seconds,
-# and after this many seconds when its reading failed
-CONF_API_CONTRACT_REFRESH = 6 * 3600
+# The contract of the installation is read once, at startup, as ecojoko
+# asks: it changes a few times in years, and a new one is seen at the next
+# startup or reload. While its reading fails, it is tried again after this
+# many seconds, as the week before (for the price of a kWh)
 CONF_API_CONTRACT_RETRY = 600
+# The solar settings (price of the surplus sold) are read again after this
+# many seconds
+CONF_API_PRODUCER_REFRESH = 6 * 3600
 
 # Activity of the account (savings over 7 days...): ecojoko computes it
 # slowly, and its web application waits 30 seconds for it. It changes a few
@@ -134,8 +139,10 @@ CONF_API_ACTIVITY_TIMEOUT = 30
 CONF_API_ACTIVITY_REFRESH = 1800
 CONF_API_ACTIVITY_GRACE = 3600
 # Savings of the account (12 months, current week, month and year): read
-# like the activity, with its timeout and its grace, every half hour
-CONF_API_SAVINGS_REFRESH = 1800
+# like the activity, with its timeout, at startup and then once a day at a
+# time drawn for each installation, as ecojoko asks (see DAILY_WINDOWS in
+# api.py). Their last values are kept two days of failures
+CONF_API_SAVINGS_GRACE = 2 * 24 * 3600
 # Piloted equipments (water heater...): their state is read every two
 # minutes, with the timeout and grace of the activity. Their power curve of
 # the day is read every third time, their changes of state of the day every

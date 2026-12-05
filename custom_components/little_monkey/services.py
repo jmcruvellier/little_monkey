@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import calendar
+import math
 import datetime as dt
 from functools import partial
 
@@ -122,15 +123,22 @@ def _loaded_entry(hass: HomeAssistant, entry_id: str | None):
 # Seconds an answer of a service is kept, shared by the cards, the browsers
 # and the automations: for a period that may still change (the current one,
 # or one that ended yesterday, which ecojoko completes after midnight), by
-# service, and for an older period. Measured over an hour (11/2026): the
-# activations and the analysis did not change. The measures of the current
-# period are kept less than the five minutes between two readings of the
-# card, which always gets fresh ones
-CACHE_RECENT = {
-    "measures": 240, "savings": 240, "history": 3600, "analysis": 3600,
-    "activations": 1800,
-}
+# service, and for an older period. The measures of the current period are
+# kept less than the five minutes between two readings of the card, which
+# always gets fresh ones. ecojoko analyses a week or a month once it is
+# over (12/2026): the latest analysis is checked once a day. The savings
+# and the activations of the current period are read once a day (see
+# DAILY_WINDOWS in api.py)
+CACHE_RECENT = {"measures": 240, "history": 24 * 3600, "analysis": 24 * 3600}
 CACHE_PAST = 24 * 3600
+# The answers of an older period that ecojoko asks to read once, since they
+# no longer change: the measures of electricity (powerstat) of the card
+# Mesures, the analysis and the history of a category. The cache keeps the
+# 200 most recent answers
+CACHE_PAST_ONCE = math.inf
+CACHE_ONCE = {"history", "analysis"}
+# A period not analysed yet is asked again after this many seconds
+CACHE_ANALYSIS_PENDING = 3600
 
 
 def period_end(period: str, day: dt.date) -> dt.date:
@@ -144,15 +152,23 @@ def period_end(period: str, day: dt.date) -> dt.date:
     return day
 
 
-def cache_seconds(kind: str, period: str, day: dt.date | None) -> int:
+def cache_seconds(
+    kind: str, period: str, day: dt.date | None, once: bool = False
+) -> float:
     """Return how long the answer of a service for a period is kept.
 
-    Without a day, the latest period: it may still change.
+    Without a day, the latest period: it may still change. With `once`, an
+    older period is read once.
     """
     yesterday = get_current_date(TZ) - dt.timedelta(days=1)
     if day is not None and period_end(period, day) < yesterday:
-        return CACHE_PAST
+        return CACHE_PAST_ONCE if once or kind in CACHE_ONCE else CACHE_PAST
     return CACHE_RECENT[kind]
+
+
+def _client(hass: HomeAssistant, call: ServiceCall):
+    """Return the API client of the entry of a call."""
+    return _loaded_entry(hass, call.data.get(ATTR_CONFIG_ENTRY_ID)).runtime_data.client
 
 
 async def _async_read(
@@ -194,10 +210,13 @@ async def _async_get_savings(hass: HomeAssistant, call: ServiceCall) -> ServiceR
     """
     period = call.data[ATTR_PERIOD]
     day = call.data.get(ATTR_DATE) or get_current_date(TZ)
+    yesterday = get_current_date(TZ) - dt.timedelta(days=1)
+    # The current period once a day, as the sensors, with which it is shared
+    seconds = (CACHE_PAST if period_end(period, day) < yesterday
+               else _client(hass, call).seconds_until_daily("savings"))
     savings = await _async_read(
         hass, call, lambda client: client.async_get_savings_period(period, day),
-        CONF_USE_SAVINGS_FEATURE,
-        (("savings", period, day), cache_seconds("savings", period, day)))
+        CONF_USE_SAVINGS_FEATURE, (("savings", period, day), seconds))
     return {"period": period, "date": day.isoformat(), **savings}
 
 
@@ -212,10 +231,12 @@ async def _async_get_consumption_analysis(
     """
     period = call.data[ATTR_PERIOD]
     day = call.data.get(ATTR_DATE)
+    seconds = cache_seconds("analysis", period, day)
     analysis = await _async_read(
         hass, call, lambda client: client.async_get_analysis(period, day),
         CONF_USE_ANALYSIS_FEATURE,
-        (("analysis", period, day), cache_seconds("analysis", period, day)))
+        (("analysis", period, day),
+         lambda answer: seconds if answer.get("available", True) else CACHE_ANALYSIS_PENDING))
     return {"period": period, **analysis}
 
 
@@ -251,7 +272,8 @@ async def _async_get_measures(hass: HomeAssistant, call: ServiceCall) -> Service
     measures = await _async_read(
         hass, call, lambda client: client.async_get_measures(measure, period, day),
         CONF_USE_MEASURES_FEATURE,
-        (("measures", measure, period, day), cache_seconds("measures", period, day)))
+        (("measures", measure, period, day),
+         cache_seconds("measures", period, day, once=measure == "electricity")))
     return {"measure": measure, "period": period, "date": day.isoformat(), **measures}
 
 
@@ -263,10 +285,15 @@ async def _async_get_activations(
     Page 0 for the last 48 hours, 1 for the 48 hours before, and so on.
     """
     page = call.data[ATTR_PAGE]
+    # The last 48 hours once a day, after ecojoko has computed them; an
+    # older page once, its window moving with the day
+    if page == 0:
+        cache = (("activations", page), _client(hass, call).seconds_until_daily("activations"))
+    else:
+        cache = (("activations", page, get_current_date(TZ)), CACHE_PAST_ONCE)
     activations = await _async_read(
         hass, call, lambda client: client.async_get_activations(page),
-        CONF_USE_ANALYSIS_FEATURE,
-        (("activations", page), CACHE_RECENT["activations"]))
+        CONF_USE_ANALYSIS_FEATURE, cache)
     return {"page": page, **activations}
 
 

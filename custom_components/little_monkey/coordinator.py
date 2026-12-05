@@ -30,7 +30,7 @@ from .const import (
     CONF_API_EQUIPMENT_REFRESH,
     CONF_API_EQUIPMENT_SWITCHES_REFRESH,
     CONF_API_FAILURE_GRACE,
-    CONF_API_SAVINGS_REFRESH,
+    CONF_API_SAVINGS_GRACE,
     DEFAULT_POLL_INTERVAL,
     DOMAIN,
     POLL_INTERVAL,
@@ -294,13 +294,14 @@ class LittleMonkeySlowCoordinator(DataUpdateCoordinator):
 
     It is apart from the polls, and its values change slowly. A failure
     never makes the real-time sensors unavailable, and the last values are
-    kept for CONF_API_ACTIVITY_GRACE seconds.
+    kept for GRACE seconds.
     """
 
     config_entry: ConfigEntry
     # Name of the data, in the logs, and seconds between two readings
     KIND = ""
     REFRESH = CONF_API_ACTIVITY_REFRESH
+    GRACE = CONF_API_ACTIVITY_GRACE
 
     def __init__(
         self,
@@ -332,7 +333,7 @@ class LittleMonkeySlowCoordinator(DataUpdateCoordinator):
             if (
                 self.data is not None
                 and self._last_success is not None
-                and time.monotonic() - self._last_success < CONF_API_ACTIVITY_GRACE
+                and time.monotonic() - self._last_success < self.GRACE
             ):
                 LOGGER.debug(
                     "ecojoko %s not read, the last values are kept: %s",
@@ -362,18 +363,31 @@ class LittleMonkeySavingsCoordinator(LittleMonkeySlowCoordinator):
     """Fetch the savings: over 12 months, this week, month and year."""
 
     KIND = "savings"
-    REFRESH = CONF_API_SAVINGS_REFRESH
+    # Replaced after each reading by the time until the next daily one
+    REFRESH = 24 * 3600
+    GRACE = CONF_API_SAVINGS_GRACE
 
     async def _async_fetch(self) -> dict:
         """Read the savings of the account."""
         return await self.client.async_get_savings()
+
+    async def _async_update_data(self):
+        """Read the savings, then plan the next daily reading.
+
+        After a failure too: ecojoko asks to wait at least the usual delay.
+        """
+        try:
+            return await super()._async_update_data()
+        finally:
+            self.update_interval = timedelta(
+                seconds=self.client.seconds_until_daily("savings"))
 
 
 class LittleMonkeyEquipmentCoordinator(LittleMonkeySlowCoordinator):
     """Fetch the piloted equipments: their state and their measures of the day.
 
     The list of the equipments comes with the list of the gateways, read
-    every five minutes; the state of a piloted one is read more often, and
+    at startup; the state of a piloted one is read more often, and
     right after a command. Its measures of the day are read less often than
     its state, by part, and again after a command and on a new day.
     """
