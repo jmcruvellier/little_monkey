@@ -34,6 +34,8 @@ from .const import (
     CONF_API_EQUIPMENT_REFRESH,
     CONF_API_EQUIPMENT_SWITCHES_REFRESH,
     CONF_API_FAILURE_GRACE,
+    CONF_API_REALTIME_BACKOFF_MAX,
+    CONF_API_STAT_BACKOFF_MAX,
     CONF_API_DAILY_GRACE,
     DEFAULT_POLL_INTERVAL,
     DOMAIN,
@@ -46,7 +48,7 @@ from .const import (
     tariff_periods,
 )
 from .tariff import band_key, has_sensor, off_peak_at
-from .utils import DayParts, TariffPeriod, get_current_date
+from .utils import DayParts, TariffPeriod, get_current_date, retry_delay
 
 # https://developers.home-assistant.io/docs/integration_fetching_data#coordinated-single-api-poll-for-data-for-all-entities
 
@@ -71,8 +73,11 @@ class LittleMonkeyDataUpdateCoordinator(DataUpdateCoordinator):
         self.hass = hass
         self.config_entry = entry
         self.client = client
-        # Monotonic time of the first failure of the current series
+        # Monotonic time of the first failure of the current series, and
+        # the number of failed polls in a row: each one waits longer
         self._failing_since = None
+        self._failures = 0
+        self._poll_interval = int(entry.data.get(POLL_INTERVAL, DEFAULT_POLL_INTERVAL))
         self._periods = tariff_periods(entry.data)
         self._tariff_period = TariffPeriod()
         # Current tariff band (Semaine, Week-end, Jour Spécial...), deduced
@@ -107,9 +112,14 @@ class LittleMonkeyDataUpdateCoordinator(DataUpdateCoordinator):
             hass=hass,
             logger=LOGGER,
             name=DOMAIN,
-            update_interval=timedelta(
-                seconds=int(entry.data.get(POLL_INTERVAL, DEFAULT_POLL_INTERVAL))),
+            update_interval=timedelta(seconds=self._poll_interval),
         )
+
+    def _plan_next_poll(self, failed: bool) -> None:
+        """Wait the poll interval, or longer after failed polls in a row, as ecojoko asks."""
+        self._failures = self._failures + 1 if failed else 0
+        self.update_interval = timedelta(seconds=retry_delay(
+            self._poll_interval, self._failures, CONF_API_REALTIME_BACKOFF_MAX))
 
     def _is_brief_failure(self) -> bool:
         """Tell whether ecojoko has been unreachable for a short time only.
@@ -244,6 +254,7 @@ class LittleMonkeyDataUpdateCoordinator(DataUpdateCoordinator):
         except LittleMonkeyApiClientAuthenticationError as exception:
             raise ConfigEntryAuthFailed(exception) from exception
         except LittleMonkeyApiClientCommunicationError as exception:
+            self._plan_next_poll(failed=True)
             if self._is_brief_failure():
                 LOGGER.debug(
                     "ecojoko unreachable, the last values are kept: %s",
@@ -251,9 +262,12 @@ class LittleMonkeyDataUpdateCoordinator(DataUpdateCoordinator):
                 return self.data
             raise UpdateFailed(exception) from exception
         except LittleMonkeyApiClientError as exception:
+            self._plan_next_poll(failed=True)
             raise UpdateFailed(exception) from exception
         except Exception as exception:  # pylint: disable=broad-except
+            self._plan_next_poll(failed=True)
             raise UpdateFailed(exception) from exception
+        self._plan_next_poll(failed=False)
         self._failing_since = None
         self._check_unknown_bands()
         return {
@@ -325,6 +339,8 @@ class LittleMonkeySlowCoordinator(DataUpdateCoordinator):
         self._read_at = None
         # Called when a reading worth keeping over a restart succeeded
         self.on_change = None
+        # Failed readings in a row: each one waits longer
+        self._failures = 0
         super().__init__(
             hass=hass,
             logger=LOGGER,
@@ -340,7 +356,8 @@ class LittleMonkeySlowCoordinator(DataUpdateCoordinator):
         """Read the data, or keep the last values during a short failure.
 
         A daily reading plans the next one, after a failure too: ecojoko
-        asks to wait at least the usual delay.
+        asks to wait at least the usual delay. Another one waits longer
+        after failures in a row.
         """
         try:
             return await self._async_read()
@@ -348,12 +365,16 @@ class LittleMonkeySlowCoordinator(DataUpdateCoordinator):
             if self.DAILY is not None:
                 self.update_interval = timedelta(
                     seconds=self.client.seconds_until_daily(self.DAILY))
+            else:
+                self.update_interval = timedelta(seconds=retry_delay(
+                    self.REFRESH, self._failures, CONF_API_STAT_BACKOFF_MAX))
 
     async def _async_read(self):
         """Read the data, or keep the last values during a short failure."""
         try:
             data = await self._async_fetch()
         except LittleMonkeyApiClientError as exception:
+            self._failures += 1
             if (
                 self.data is not None
                 and self._last_success is not None
@@ -364,6 +385,7 @@ class LittleMonkeySlowCoordinator(DataUpdateCoordinator):
                     self.KIND, exception)
                 return self.data
             raise UpdateFailed(exception) from exception
+        self._failures = 0
         self._last_success = time.monotonic()
         self._read_at = dt_util.utcnow().timestamp()
         if self.on_change is not None:
