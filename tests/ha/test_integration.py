@@ -864,6 +864,41 @@ async def test_user_flow_refuses_an_account_twice(hass, fake_api):
     assert result["reason"] == "already_configured"
 
 
+async def test_options_never_send_the_password_to_the_browser(hass, fake_api):
+    """The saved password is not a default of the options: the browser would get it.
+
+    Left empty, the saved password is kept and checked with the account.
+    """
+    entry = add_entry(hass)
+    assert await setup_entry(hass, entry)
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert result["step_id"] == "init"
+    # Neither a default nor a suggested value holds it
+    password = next(key for key in result["data_schema"].schema if str(key) == "password")
+    assert password.default is vol.UNDEFINED
+    assert not (password.description or {}).get("suggested_value")
+    assert "pw" not in repr(result["data_schema"].schema)
+
+    # Left empty: the saved password is checked with ecojoko and kept
+    fake_api.passwords.clear()
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"name": "Ecojoko", "username": "User@Example.com"})
+    assert result["step_id"] == "bands"
+    assert fake_api.passwords == ["pw"]
+    result = await hass.config_entries.options.async_configure(result["flow_id"], dict(HCHP_SCREEN))
+    result = await hass.config_entries.options.async_configure(result["flow_id"], dict(SETTINGS))
+    await hass.async_block_till_done()
+    assert entry.data["password"] == "pw"
+
+    # Shown again after an error, the form still does not hold it
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    fake_api.login_error = lm_api.LittleMonkeyApiClientAuthenticationError("x")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"name": "Ecojoko", "username": "User@Example.com"})
+    assert result["errors"] == {"base": "auth"}
+    assert "pw" not in repr(result["data_schema"].schema)
+
+
 async def test_options_flow_validates_before_saving(hass, fake_api):
     """Options are saved only when ecojoko accepts them, with one reload."""
     entry = add_entry(hass)
