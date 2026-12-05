@@ -1521,15 +1521,19 @@ async def test_activity_failure_does_not_stop_the_polls(hass, fake_api):
     assert hass.states.get(SAVINGS).state == "-3"
 
 
-async def test_activity_keeps_its_values_during_an_hour(hass, fake_api):
-    """A failure keeps the last values, until it lasts an hour."""
+async def test_activity_keeps_its_values_during_two_days(hass, fake_api):
+    """A failure keeps the last values, until it lasts two days: read once a day."""
     entry = add_entry(hass)
     assert await setup_entry(hass, entry)
     fake_api.activity_error = lm_api.LittleMonkeyApiClientCommunicationError("slow")
     await refresh_activity(hass, entry)
     assert hass.states.get(SAVINGS).state == "-3"
 
-    entry.runtime_data.activity._last_success -= 3600
+    entry.runtime_data.activity._last_success -= 24 * 3600
+    await refresh_activity(hass, entry)
+    assert hass.states.get(SAVINGS).state == "-3"
+
+    entry.runtime_data.activity._last_success -= 24 * 3600
     await refresh_activity(hass, entry)
     assert hass.states.get(SAVINGS).state == "unavailable"
 
@@ -1599,6 +1603,18 @@ async def test_savings_failure_does_not_stop_the_polls(hass, fake_api):
     await entry.runtime_data.savings.async_refresh()
     await hass.async_block_till_done()
     assert hass.states.get(WEEK).state == "-0.35"
+
+
+async def test_activity_and_savings_are_read_once_a_day(hass, fake_api):
+    """After their reading at startup, the next one is at their daily time."""
+    entry = add_entry(hass)
+    assert await setup_entry(hass, entry)
+    coordinator = entry.runtime_data
+    for name, kind in (("activity", "activity"), ("savings", "savings")):
+        slow = getattr(coordinator, name)
+        seconds = coordinator.client.seconds_until_daily(kind)
+        assert abs(slow.update_interval.total_seconds() - seconds) < 5, name
+        assert 60 <= seconds <= 24 * 3600, name
 
 
 async def test_savings_in_diagnostics(hass, fake_api):

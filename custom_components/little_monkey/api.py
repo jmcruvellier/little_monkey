@@ -66,9 +66,9 @@ REQUEST_TIMES_KEPT = 20
 SERVICE_CACHE_SIZE = 200
 # Data that ecojoko computes once a day is read once a day, at a time drawn
 # for each installation in this window of hours (Paris), as ecojoko asks
-# (12/2026): the savings after it has computed the day before, the
-# activations after 10:00
-DAILY_WINDOWS = {"savings": (6, 12), "activations": (10, 18)}
+# (12/2026): the savings and the activity after it has computed the day
+# before, the activations after 10:00
+DAILY_WINDOWS = {"savings": (6, 12), "activity": (6, 12), "activations": (10, 18)}
 
 TZ = get_paris_timezone()
 

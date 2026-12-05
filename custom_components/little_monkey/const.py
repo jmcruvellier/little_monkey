@@ -131,18 +131,18 @@ CONF_API_CONTRACT_RETRY = 600
 # many seconds
 CONF_API_PRODUCER_REFRESH = 6 * 3600
 
-# Activity of the account (savings over 7 days...): ecojoko computes it
-# slowly, and its web application waits 30 seconds for it. It changes a few
-# times an hour and at midnight: it is read every half hour. Its last values
-# are kept during an hour of failures
+# Data of the account that ecojoko computes slowly: its web application
+# waits 30 seconds for it. Read apart from the polls, every so many seconds
+# by default, and its last values kept during so many seconds of failures
 CONF_API_ACTIVITY_TIMEOUT = 30
 CONF_API_ACTIVITY_REFRESH = 1800
 CONF_API_ACTIVITY_GRACE = 3600
-# Savings of the account (12 months, current week, month and year): read
-# like the activity, with its timeout, at startup and then once a day at a
-# time drawn for each installation, as ecojoko asks (see DAILY_WINDOWS in
-# api.py). Their last values are kept two days of failures
-CONF_API_SAVINGS_GRACE = 2 * 24 * 3600
+# Activity of the account (savings over 7 days...) and savings (12 months,
+# current week, month and year): ecojoko computes them once a day. They are
+# read at startup, then once a day at a time drawn for each installation,
+# as ecojoko asks (see DAILY_WINDOWS in api.py); their last values are kept
+# two days of failures
+CONF_API_DAILY_GRACE = 2 * 24 * 3600
 # Piloted equipments (water heater...): their state is read every two
 # minutes, with the timeout and grace of the activity. Their power curve of
 # the day is read every third time, their changes of state of the day every

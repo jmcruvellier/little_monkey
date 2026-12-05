@@ -30,7 +30,7 @@ from .const import (
     CONF_API_EQUIPMENT_REFRESH,
     CONF_API_EQUIPMENT_SWITCHES_REFRESH,
     CONF_API_FAILURE_GRACE,
-    CONF_API_SAVINGS_GRACE,
+    CONF_API_DAILY_GRACE,
     DEFAULT_POLL_INTERVAL,
     DOMAIN,
     POLL_INTERVAL,
@@ -302,6 +302,9 @@ class LittleMonkeySlowCoordinator(DataUpdateCoordinator):
     KIND = ""
     REFRESH = CONF_API_ACTIVITY_REFRESH
     GRACE = CONF_API_ACTIVITY_GRACE
+    # Kind of a daily reading (DAILY_WINDOWS in api.py): read at startup,
+    # then once a day. None to read every REFRESH seconds
+    DAILY = None
 
     def __init__(
         self,
@@ -326,6 +329,19 @@ class LittleMonkeySlowCoordinator(DataUpdateCoordinator):
         raise NotImplementedError
 
     async def _async_update_data(self):
+        """Read the data, or keep the last values during a short failure.
+
+        A daily reading plans the next one, after a failure too: ecojoko
+        asks to wait at least the usual delay.
+        """
+        try:
+            return await self._async_read()
+        finally:
+            if self.DAILY is not None:
+                self.update_interval = timedelta(
+                    seconds=self.client.seconds_until_daily(self.DAILY))
+
+    async def _async_read(self):
         """Read the data, or keep the last values during a short failure."""
         try:
             data = await self._async_fetch()
@@ -353,6 +369,10 @@ class LittleMonkeyActivityCoordinator(LittleMonkeySlowCoordinator):
     """Fetch the activity of the account (savings over 7 days...)."""
 
     KIND = "activity"
+    # Replaced after each reading by the time until the next daily one
+    REFRESH = 24 * 3600
+    GRACE = CONF_API_DAILY_GRACE
+    DAILY = "activity"
 
     async def _async_fetch(self) -> dict:
         """Read the activity of the account."""
@@ -365,22 +385,12 @@ class LittleMonkeySavingsCoordinator(LittleMonkeySlowCoordinator):
     KIND = "savings"
     # Replaced after each reading by the time until the next daily one
     REFRESH = 24 * 3600
-    GRACE = CONF_API_SAVINGS_GRACE
+    GRACE = CONF_API_DAILY_GRACE
+    DAILY = "savings"
 
     async def _async_fetch(self) -> dict:
         """Read the savings of the account."""
         return await self.client.async_get_savings()
-
-    async def _async_update_data(self):
-        """Read the savings, then plan the next daily reading.
-
-        After a failure too: ecojoko asks to wait at least the usual delay.
-        """
-        try:
-            return await super()._async_update_data()
-        finally:
-            self.update_interval = timedelta(
-                seconds=self.client.seconds_until_daily("savings"))
 
 
 class LittleMonkeyEquipmentCoordinator(LittleMonkeySlowCoordinator):
