@@ -764,7 +764,7 @@ def test_session_still_rejected_after_login(api):
     assert session.calls.count("login") == 2
 
 
-# --- Live data: ecojoko serves outdated data ten minutes after /gateways
+# --- The list of the gateways: read once, at startup, as ecojoko asks
 
 
 def fake_clock(api, monkeypatch):
@@ -787,23 +787,35 @@ def poll_during(client, clock, seconds, step=5):
     run(scenario())
 
 
-def test_gateways_are_read_again_every_five_minutes(api, monkeypatch):
-    """The list of the gateways is read often enough to keep the data live."""
+def test_gateways_are_read_only_at_startup(api, monkeypatch):
+    """The list of the gateways is read at the first poll, never again."""
     clock = fake_clock(api, monkeypatch)
     session = Session()
     client = make_client(api, session)
-    poll_during(client, clock, 295)
+    # One hour of polls
+    poll_during(client, clock, 3600)
     assert session.calls.count("gateways") == 1
-    poll_during(client, clock, 10)
-    assert session.calls.count("gateways") == 2
-    # One hour: the first reading, then one every five minutes
-    poll_during(client, clock, 3295)
-    assert session.calls.count("gateways") == 12
     diagnostics = client.diagnostics()
-    assert diagnostics["gateways_count"] == 12
-    # Never a new login: the session is kept
+    assert diagnostics["gateways_count"] == 1
     assert session.calls.count("login") == 1
     assert diagnostics["login_count"] == 1
+
+
+def test_new_login_does_not_read_the_gateways_again(api, monkeypatch):
+    """An expired session is replaced without reading the list again."""
+    clock = fake_clock(api, monkeypatch)
+    session = Session()
+    client = make_client(api, session)
+    poll_during(client, clock, 5)
+    answers = iter([
+        Response(status=401),
+        Response(payload={"real_time": {"value": 512}}),
+    ])
+    session.routes["realtime_conso"] = lambda: next(answers)
+    poll_during(client, clock, 5)
+    assert session.calls.count("login") == 2
+    assert session.calls.count("gateways") == 1
+    assert client.realtime_conso == 512
 
 
 def test_frozen_values_do_not_log_in_again(api, monkeypatch):
@@ -816,59 +828,19 @@ def test_frozen_values_do_not_log_in_again(api, monkeypatch):
     assert client.diagnostics()["seconds_since_realtime_change"] == 900
 
 
-def test_gateways_reading_updates_the_firmware_version(api, monkeypatch):
-    """The periodic reading refreshes what the gateway reports."""
+def test_firmware_version_is_the_one_read_at_startup(api, monkeypatch):
+    """A firmware update is seen at the next startup, not during the polls."""
     clock = fake_clock(api, monkeypatch)
     session = Session()
     client = make_client(api, session)
     poll_during(client, clock, 5)
+    first = client.gateway_firmware_version
     updated = json.loads(json.dumps(GATEWAYS))
     updated["gateways"][0]["gateway_firmware_version"] = "10"
     session.routes["gateways"] = Response(payload=updated)
-    poll_during(client, clock, 300)
-    assert client.gateway_firmware_version == "10"
-
-
-@pytest.mark.parametrize("answer", [
-    lambda: aiohttp.ClientError("boom"),
-    lambda: Response(status=503),
-    lambda: Response(payload={"gateways": []}),
-    lambda: Response(is_json=False),
-])
-def test_failed_gateways_reading_is_tried_again_shortly(api, monkeypatch, answer):
-    """A reading that fails neither fails the poll nor waits five minutes."""
-    clock = fake_clock(api, monkeypatch)
-    session = Session()
-    client = make_client(api, session)
-    poll_during(client, clock, 300)
-    session.routes["gateways"] = answer()
-    poll_during(client, clock, 5)
-    assert session.calls.count("gateways") == 2
-    assert client.realtime_conso == 512
-    # Not at each poll
-    poll_during(client, clock, 25)
-    assert session.calls.count("gateways") == 2
-    session.routes["gateways"] = Response(payload=GATEWAYS)
-    poll_during(client, clock, 5)
-    assert session.calls.count("gateways") == 3
-    # Back to the usual delay
-    poll_during(client, clock, 295)
-    assert session.calls.count("gateways") == 3
-    poll_during(client, clock, 5)
-    assert session.calls.count("gateways") == 4
-
-
-def test_gateways_reading_rejected_logs_in_again(api, monkeypatch):
-    """A session rejected by the periodic reading is replaced, as for any API."""
-    clock = fake_clock(api, monkeypatch)
-    session = Session()
-    client = make_client(api, session)
-    poll_during(client, clock, 300)
-    answers = iter([Response(status=401), Response(payload=GATEWAYS)])
-    session.routes["gateways"] = lambda: next(answers)
-    poll_during(client, clock, 5)
-    assert session.calls.count("login") == 2
-    assert client.realtime_conso == 512
+    poll_during(client, clock, 3600)
+    assert client.gateway_firmware_version == first
+    assert session.calls.count("gateways") == 1
 
 
 # --- Statistics errors: the update succeeds, a lasting failure warns once

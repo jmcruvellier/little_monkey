@@ -2,6 +2,9 @@
 
 ## Non publié
 
+### Changements
+- Moins de requêtes envoyées à ecojoko : la liste des passerelles (`/gateways`) n'est plus lue qu'au démarrage de l'intégration, comme avant la 1.2.8, et non plus toutes les cinq minutes. ecojoko a précisé que cette relecture, ajoutée pour éviter des valeurs figées, maintenait inutilement l'assistant en mode actif, au détriment des autres utilisateurs : hors de ce mode, les mesures restent aussi fréquentes et remontent une fois par minute. Une mise à jour du firmware de l'assistant ou un nouvel équipement est désormais vu au prochain démarrage ou rechargement de l'intégration
+
 ### Corrections
 - Sécurité : les options de l'intégration ne renvoient plus au navigateur le mot de passe ecojoko enregistré, qui y figurait en clair comme valeur par défaut du champ ([GHSA-hhjv-j8m2-8gj3](https://github.com/jmcruvellier/little_monkey/security/advisories/GHSA-hhjv-j8m2-8gj3)). Laissé vide, le champ garde le mot de passe actuel
 - Carte Analyse de la conso : les postes « Chauffage » et « Voiture électrique » avaient l'icône l'un de l'autre, et leurs noms en anglais étaient inversés ([#281](https://github.com/jmcruvellier/little_monkey/issues/281))
