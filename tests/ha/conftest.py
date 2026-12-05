@@ -140,6 +140,7 @@ class FakeApi:
     def __init__(self) -> None:
         """Initialize: every call succeeds."""
         self.login_error = None
+        self.passwords = []
         self.data_error = None
         self.data_calls = 0
         # Values reported by the client, and the day they belong to
@@ -191,6 +192,8 @@ def fake_api():
     state = FakeApi()
 
     async def login(self):
+        # The passwords sent to ecojoko, to check which one is used
+        state.passwords.append(self._password)
         if state.login_error:
             raise state.login_error
 
