@@ -19,6 +19,7 @@ from .const import (
     CONF_API_TIMEOUT,
     CONF_API_STAT_MARGIN,
     CONF_API_STAT_REFRESH,
+    CONF_API_DAY_END_GRACE,
     CONF_API_STAT_SPREAD,
     CONF_API_STAT_TIMEOUT,
     CONF_API_CONTRACT_BACKOFF_MAX,
@@ -1070,6 +1071,10 @@ class LittleMonkeyApiClient:
         self._failed_once = set()
         # Day (in Paris) the energy properties belong to
         self._stat_date = None
+        # After midnight: monotonic time the day before was last asked from,
+        # and the new day once its energy is read
+        self._day_end_since = None
+        self._day_end_over = None
         # Monotonic time of the last login
         self._last_login = None
         # Number of times the list of the gateways was read, for the
@@ -2551,6 +2556,8 @@ class LittleMonkeyApiClient:
         # Statistics APIs to call during this poll
         start = asyncio.get_running_loop().time()
         now = time.monotonic()
+        # The day of the energy: the day before for a while after midnight
+        power_day = self._powerstat_day(current_date, now)
         stats_to_call = self._stats_to_call(now)
         #   - Contract, read once at startup, as ecojoko asks
         refresh_contract = (
@@ -2570,7 +2577,7 @@ class LittleMonkeyApiClient:
         stat_apis = {
             # Total Consumption + HC/HP + Tempo
             "powerstat": ("powerstat (w)", ECOJOKO_GATEWAY_URL + powermeterurl
-                          + f"/powerstat/w/{formatted_date}"),
+                          + f"/powerstat/w/{power_day.isoformat()}"),
             "tempstat": ("tempstat (d)", ECOJOKO_GATEWAY_URL + temphumurl
                          + f"/tempstat/d4/{formatted_date}"),
             "humstat": ("humstat (d)", ECOJOKO_GATEWAY_URL + temphumurl
@@ -2608,7 +2615,8 @@ class LittleMonkeyApiClient:
             name, url = stat_apis[stat]
             task = asyncio.create_task(self._async_request(
                 name, url, cookies=self._cookies, timeout=CONF_API_STAT_TIMEOUT))
-            self._stat_tasks[stat] = (task, name, current_date)
+            self._stat_tasks[stat] = (
+                task, name, power_day if stat == "powerstat" else current_date)
             # Called again after the usual delay, even when it fails
             self._last_stat_refresh[stat] = now
         tasks += [self.fetch_data(api) for api in apis[1:]]
@@ -2863,8 +2871,34 @@ class LittleMonkeyApiClient:
         self._day_costs = {
             day: bands for day, bands in self._day_costs.items() if day > oldest}
 
+    def _powerstat_day(self, today, now):
+        """Return the day to read the energy of: today, or the day before after midnight.
+
+        ecojoko adds the last minutes of a day to its statistics with some
+        delay: read from midnight on, the new day would leave them out of
+        the energy of the day before. The day before is therefore still
+        read for CONF_API_DAY_END_GRACE, then the new day starts from zero.
+        Not after a longer break (a day missed, a restart): the energy of
+        the day before is not known then.
+        """
+        before = self._stat_date
+        if (before is None or today - before != dt.timedelta(days=1)
+                or self._day_end_over == today):
+            self._day_end_since = None
+            return today
+        if self._day_end_since is None:
+            self._day_end_since = now
+        if now - self._day_end_since < CONF_API_DAY_END_GRACE:
+            return before
+        self._day_end_since = None
+        self._day_end_over = today
+        return today
+
     def _parse_powerstat(self, payload, day) -> None:
         """Update the energy properties from the powerstat response of a day."""
+        if self._stat_date is not None and day < self._stat_date:
+            # An answer for the day before that came after the new day
+            return
         week_day = day.weekday()
         stat = payload['stat']
         data = stat['data']

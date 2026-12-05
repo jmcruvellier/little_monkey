@@ -108,6 +108,10 @@ CONF_API_TIMEOUT = 3
 # computes the whole week; it measures the temperature and the humidity
 # every two minutes
 CONF_API_STAT_REFRESH = {"powerstat": 300, "tempstat": 300, "humstat": 300}
+# After midnight, the energy of the day before is still read for this many
+# seconds before the new day: ecojoko adds its last minutes with some delay
+# (0.14 to 0.30 kWh missing at the end of a day, December 2026)
+CONF_API_DAY_END_GRACE = 45 * 60
 # A statistic is read at the first poll that comes this close to its delay,
 # at most half the poll interval: the polls do not fall exactly on it
 CONF_API_STAT_MARGIN = 5

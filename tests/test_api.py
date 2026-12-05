@@ -1295,6 +1295,8 @@ def test_values_of_the_previous_day_are_dropped(api, monkeypatch):
     """A value missing from the response of a new day is not kept."""
     today = {"date": dt.date(2026, 11, 9)}
     monkeypatch.setattr(api, "get_current_date", lambda timezone: today["date"])
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(api, "time", types.SimpleNamespace(monotonic=lambda: clock["now"]))
     monday = {
         "kwh": 8,
         "kwh_prod": 5,
@@ -1317,6 +1319,10 @@ def test_values_of_the_previous_day_are_dropped(api, monkeypatch):
         )
         client._last_stat_refresh["powerstat"] = None
         await client.async_get_data()
+        # Once the end of Monday is read
+        clock["now"] += api.CONF_API_DAY_END_GRACE
+        client._last_stat_refresh["powerstat"] = None
+        await client.async_get_data()
 
     run(scenario())
     assert client.stat_date == "2026-11-10"
@@ -1324,6 +1330,101 @@ def test_values_of_the_previous_day_are_dropped(api, monkeypatch):
     assert client.kwh_prod is None
     assert client.kwh_hc_ns is None
     assert client.kwh_hp_ns is None
+
+
+def test_the_end_of_a_day_is_read_after_midnight(api, monkeypatch):
+    """The last minutes of a day, added by ecojoko after midnight, are not lost.
+
+    The day before is still asked for during CONF_API_DAY_END_GRACE, then
+    the new day starts from zero.
+    """
+    today = {"date": dt.date(2026, 12, 3)}
+    monkeypatch.setattr(api, "get_current_date", lambda timezone: today["date"])
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(api, "time", types.SimpleNamespace(monotonic=lambda: clock["now"]))
+    session = Session(powerstat=Response(payload=week(d3={"kwh": 7.61})))
+    client = make_client(api, session)
+
+    async def poll(minutes=0):
+        clock["now"] += minutes * 60
+        client._last_stat_refresh["powerstat"] = None
+        await client.async_get_data()
+
+    def last_day_asked():
+        return [url for _method, url, _kwargs in session.requests if "/powerstat/w/" in url][-1][-10:]
+
+    async def scenario():
+        await poll()
+        assert (client.stat_date, client.kwh) == ("2026-12-03", 7.61)
+        # Midnight: Thursday is still read, ecojoko completes it
+        today["date"] = dt.date(2026, 12, 4)
+        session.routes["powerstat"] = Response(payload=week(d3={"kwh": 7.85}, d4={"kwh": 0.2}))
+        await poll(1)
+        assert last_day_asked() == "2026-12-03"
+        assert (client.stat_date, client.kwh) == ("2026-12-03", 7.85)
+        session.routes["powerstat"] = Response(payload=week(d3={"kwh": 7.91}, d4={"kwh": 0.4}))
+        await poll(30)
+        assert (client.stat_date, client.kwh) == ("2026-12-03", 7.91)
+        # After the grace, Friday from its own value
+        await poll(15)
+        assert last_day_asked() == "2026-12-04"
+        assert (client.stat_date, client.kwh) == ("2026-12-04", 0.4)
+        # And it stays on Friday
+        await poll(5)
+        assert client.stat_date == "2026-12-04"
+
+    run(scenario())
+
+
+def test_the_end_of_a_sunday_is_read_on_monday(api, monkeypatch):
+    """On Monday the day before is in the week before: asked by its own date."""
+    today = {"date": dt.date(2026, 12, 6)}
+    monkeypatch.setattr(api, "get_current_date", lambda timezone: today["date"])
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(api, "time", types.SimpleNamespace(monotonic=lambda: clock["now"]))
+    session = Session(powerstat=Response(payload=week(d6={"kwh": 9})))
+    client = make_client(api, session)
+
+    async def scenario():
+        await client.async_get_data()
+        today["date"] = dt.date(2026, 12, 7)
+        session.routes["powerstat"] = Response(payload=week(d6={"kwh": 9.3}))
+        clock["now"] += 60
+        client._last_stat_refresh["powerstat"] = None
+        await client.async_get_data()
+
+    run(scenario())
+    # Not the week of Monday: the energy of Sunday is in the week before
+    urls = [url for _method, url, _kwargs in session.requests]
+    assert urls.count("https://service.ecojoko.com/gateway/1/device/2/powerstat/w/2026-12-06") == 2
+    assert "https://service.ecojoko.com/gateway/1/device/2/powerstat/w/2026-12-07" not in urls
+    assert (client.stat_date, client.kwh) == ("2026-12-06", 9.3)
+
+
+def test_no_grace_after_a_longer_break(api, monkeypatch):
+    """After a day missed (a long outage), the energy of the old day is not read again."""
+    today = {"date": dt.date(2026, 12, 3)}
+    monkeypatch.setattr(api, "get_current_date", lambda timezone: today["date"])
+    session = Session(powerstat=Response(payload=week(d3={"kwh": 7})))
+    client = make_client(api, session)
+
+    async def scenario():
+        await client.async_get_data()
+        today["date"] = dt.date(2026, 12, 5)
+        session.routes["powerstat"] = Response(payload=week(d5={"kwh": 1}))
+        client._last_stat_refresh["powerstat"] = None
+        await client.async_get_data()
+
+    run(scenario())
+    assert (client.stat_date, client.kwh) == ("2026-12-05", 1)
+
+
+def test_an_answer_for_the_day_before_after_the_new_day_is_ignored(api):
+    """A late answer for the day before does not take the energy back to it."""
+    client = make_client(api, Session())
+    client._parse_powerstat(week(d4={"kwh": 0.4}), dt.date(2026, 12, 4))
+    client._parse_powerstat(week(d3={"kwh": 7.9}), dt.date(2026, 12, 3))
+    assert (client.stat_date, client.kwh) == ("2026-12-04", 0.4)
 
 
 # --- Scheduling of the statistics APIs
