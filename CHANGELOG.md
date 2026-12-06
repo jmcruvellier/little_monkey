@@ -1,13 +1,27 @@
 # Changelog
 
-## Non publié
+## 2.0.3
+
+Une correction de sécurité, conseillée à tous : les options de l'intégration renvoyaient au navigateur le mot de passe ecojoko enregistré. Et des corrections : les dernières minutes de chaque journée, désormais comptées dans l'énergie du jour, les économies au début de chaque mois, et les icônes de la carte Analyse de la conso.
+
+> **Vous êtes encore en version 1.x (1.2.8 ou plus ancienne) ?** Cette mise à jour vous apporte toute la **version 2.0**, une version majeure : huit cartes pour vos tableaux de bord, tous les contrats d'électricité, de nouvelles fonctions et moins de requêtes envoyées à ecojoko. Avant de mettre à jour, lisez [les nouveautés de la 2.0.0 et ce qu'il faut savoir avant de mettre à jour](https://github.com/jmcruvellier/little_monkey/blob/main/CHANGELOG.md#200), puis [les corrections de la 2.0.1](https://github.com/jmcruvellier/little_monkey/blob/main/CHANGELOG.md#201) et [les nouveautés de la 2.0.2](https://github.com/jmcruvellier/little_monkey/blob/main/CHANGELOG.md#202). En bref : faites une sauvegarde de Home Assistant ; la configuration est convertie sans perte d'historique ; les nouvelles fonctions sont décochées par défaut, à cocher dans les options de l'intégration ; rechargez la page sans son cache (Ctrl+F5) pour voir les cartes.
+>
+> **Vous êtes en 2.0.0 ou en 2.0.1 ?** Cette version comprend aussi la [2.0.1](https://github.com/jmcruvellier/little_monkey/blob/main/CHANGELOG.md#201), qui corrigeait un plantage de Home Assistant au démarrage sur certaines machines virtuelles, et la [2.0.2](https://github.com/jmcruvellier/little_monkey/blob/main/CHANGELOG.md#202), qui donne une couleur à chaque tranche tarifaire dans les cartes.
+
+<div align="center"><center>
+  <a href="https://github.com/sponsors/jmcruvellier"><img src="https://raw.githubusercontent.com/jmcruvellier/little_monkey/main/docs/images/support-github-sponsors.svg" alt="Soutenir Little Monkey sur GitHub Sponsors" height="40"></a>
+  &nbsp;
+  <a href="https://ko-fi.com/jmcruvellier"><img src="https://raw.githubusercontent.com/jmcruvellier/little_monkey/main/docs/images/support-ko-fi.svg" alt="Soutenir Little Monkey sur Ko-fi" height="40"></a>
+</center></div>
+
+### Sécurité
+- Les options de l'intégration ne renvoient plus au navigateur le mot de passe ecojoko enregistré, qui y figurait en clair comme valeur par défaut du champ ([GHSA-hhjv-j8m2-8gj3](https://github.com/jmcruvellier/little_monkey/security/advisories/GHSA-hhjv-j8m2-8gj3)). Laissé vide, le champ garde le mot de passe actuel
 
 ### Corrections
-- Sécurité : les options de l'intégration ne renvoient plus au navigateur le mot de passe ecojoko enregistré, qui y figurait en clair comme valeur par défaut du champ ([GHSA-hhjv-j8m2-8gj3](https://github.com/jmcruvellier/little_monkey/security/advisories/GHSA-hhjv-j8m2-8gj3)). Laissé vide, le champ garde le mot de passe actuel
 - Énergie du jour : les dernières minutes de chaque journée n'étaient jamais comptées. ecojoko les ajoute à ses statistiques avec un peu de retard, alors que l'intégration passait au nouveau jour dès minuit et remettait ses compteurs à zéro : il manquait 0,14 à 0,30 kWh par jour sur une installation de test, dans les capteurs d'énergie, HC/HP, des tranches, et dans le tableau Énergie. La veille est désormais encore lue pendant 45 minutes après minuit, sans requête de plus, avant le passage au nouveau jour. Ces dernières minutes sont comptées dans la première heure du nouveau jour du tableau Énergie, et la consommation de minuit à 0 h 45 apparaît d'un bloc à ce moment-là ([#293](https://github.com/jmcruvellier/little_monkey/issues/293))
+- Économies : au début de chaque mois, tous les capteurs d'économies (12 mois, semaine, mois, année) devenaient indisponibles. Tant qu'ecojoko n'a pas de données pour le nouveau mois, il répond sans contenu, ce que l'intégration prenait pour une erreur de toutes les économies. Le mois sans données est désormais vide (capteur « Économies du mois » inconnu), et la semaine, l'année et les 12 mois restent disponibles. De même, une période qui ne peut pas être lue ne rend plus les autres indisponibles
 - Carte Analyse de la conso : les postes « Chauffage » et « Voiture électrique » avaient l'icône l'un de l'autre, et leurs noms en anglais étaient inversés ([#281](https://github.com/jmcruvellier/little_monkey/issues/281))
 - Carte Analyse de la conso : plus d'erreur dans le journal de Home Assistant à l'ouverture de l'historique d'un poste, pendant sa lecture
-- Économies : au début de chaque mois, tous les capteurs d'économies (12 mois, semaine, mois, année) devenaient indisponibles. Tant qu'ecojoko n'a pas de données pour le nouveau mois, il répond sans contenu, ce que l'intégration prenait pour une erreur de toutes les économies. Le mois sans données est désormais vide (capteur « Économies du mois » inconnu), et la semaine, l'année et les 12 mois restent disponibles. De même, une période qui ne peut pas être lue ne rend plus les autres indisponibles
 
 ## 2.0.2
 
