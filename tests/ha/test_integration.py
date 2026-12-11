@@ -1263,6 +1263,33 @@ async def test_options_remove_the_bands_of_a_previous_contract(hass, fake_api):
 # --- Repair of the bands not configured
 
 
+async def test_a_silent_assistant_raises_a_repair_issue(hass, fake_api):
+    """An assistant that sends nothing raises a repair issue, gone with the next measure.
+
+    10/12/2026: the assistant sent nothing, the power stayed frozen, then
+    the integration did not load. It loads, its power is unknown, and the
+    issue says to unplug the assistant.
+    """
+    fake_api.values["_realtime_missing_since"] = 1.0
+    entry = add_entry(hass)
+    assert await setup_entry(hass, entry)
+
+    issue_registry = ir.async_get(hass)
+    issue_id = f"assistant_silent_{entry.entry_id}"
+    issue = issue_registry.async_get_issue(DOMAIN, issue_id)
+    assert issue is not None and not issue.is_fixable
+    assert issue.translation_key == "assistant_silent"
+    assert issue.translation_placeholders == {"name": "user"}
+    coordinator = entry.runtime_data
+    assert coordinator.data["realtime_consumption"] is None
+
+    fake_api.values["_realtime_missing_since"] = None
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert issue_registry.async_get_issue(DOMAIN, issue_id) is None
+    assert coordinator.data["realtime_consumption"] == 512
+
+
 async def test_unknown_bands_are_repaired(hass, fake_api):
     """New bands raise a repair issue; fixing it adds their sensors."""
     fake_api.values["_unknown_bands"] = {8: "HP Semaine", 9: "HC Semaine"}

@@ -580,6 +580,10 @@
                     }
                 }
             }
+        },
+        "assistant_silent": {
+            "title": "The ecojoko assistant of {name} sends no more measures",
+            "description": "ecojoko no longer receives the measures of your assistant: the power stays frozen, or is not given at all. The power sensors are unavailable until then.\n\nUnplug the ecojoko assistant, wait a few seconds and plug it in again. This message disappears with the first new measure. If it stays, check the page of the assistant in the ecojoko app."
         }
     },
     "services": {
