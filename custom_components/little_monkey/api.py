@@ -868,9 +868,30 @@ def equipment_command(mode, seconds=None) -> str:
     raise ValueError(f"Unknown mode {mode}")
 
 
-def parse_equipments(payload) -> list:
-    """Return the equipments of the first gateway of the list of gateways."""
-    devices = payload["gateways"][0].get("devices") or []
+def pick_gateway(gateways) -> dict:
+    """Return the gateway of the installation among the gateways of the account.
+
+    After an assistant is replaced, the account may list the old gateway and
+    the new one (12/2026). The one with a connected electricity sensor first,
+    then one with an electricity sensor, else the first one.
+    """
+    def meters(gateway):
+        return [device for device in gateway.get("devices") or []
+                if isinstance(device, dict) and device.get("device_type") == "POWER_METER"]
+
+    for connected_only in (True, False):
+        for gateway in gateways:
+            found = meters(gateway)
+            if found and (not connected_only
+                          or any(device.get("device_status") == 1 for device in found)):
+                return gateway
+    return gateways[0]
+
+
+def parse_equipments(payload, gateway=None) -> list:
+    """Return the equipments of a gateway, the first one of the list by default."""
+    gateway = gateway if gateway is not None else payload["gateways"][0]
+    devices = gateway.get("devices") or []
     return [parse_equipment(device) for device in devices if "device_id" in device]
 
 
@@ -1049,6 +1070,10 @@ class LittleMonkeyApiClient:
         # of times it was read, for the diagnostics
         self._gateways_due = None
         self._gateways_count = 0
+        # Monotonic time of the last reading of the list of the gateways, and
+        # number of changes of gateway (assistant replaced) since the start
+        self._gateways_read_at = None
+        self._gateway_changes = 0
         # Status and headers of the last response of each API, for the
         # diagnostics: they tell whether a proxy answered from its cache
         self._last_responses = {}
@@ -1859,6 +1884,8 @@ class LittleMonkeyApiClient:
                 else round(now - self._last_login, 1)
             ),
             "gateways_count": self._gateways_count,
+            # Changes of gateway since the start: an assistant replaced
+            "gateway_changes": self._gateway_changes,
             "seconds_since_realtime_change": (
                 None if self._last_reading_change is None
                 else round(now - self._last_reading_change, 1)
@@ -2605,6 +2632,14 @@ class LittleMonkeyApiClient:
         for index, result in enumerate(results):
             if isinstance(result, BaseException):
                 if index == 0:
+                    if (isinstance(result, LittleMonkeyApiClientCommunicationError)
+                            and result.status == 404
+                            and (self._gateways_read_at is None
+                                 or now - self._gateways_read_at >= CONF_API_KEEP_LIVE_RETRY)):
+                        # Unknown device: the assistant may have been replaced.
+                        # The list of the gateways is read again at the next
+                        # poll, for the ids of the new one
+                        self._gateways_due = now
                     if not (isinstance(result, LittleMonkeyApiClientCommunicationError)
                             and result.status == 400):
                         raise result
@@ -2872,23 +2907,32 @@ class LittleMonkeyApiClient:
         if value_json is None:
             return
         self._gateways_count += 1
+        self._gateways_read_at = time.monotonic()
         gateways = value_json.get('gateways')
+        gateway = pick_gateway(gateways)
 
-        # Looking for gateway Id
-        gateway_id = gateways[0].get('gateway_id')
+        # Looking for gateway Id: another one after the assistant is replaced
+        gateway_id = gateway.get('gateway_id')
+        if self._gateway_id is not None and gateway_id != self._gateway_id:
+            LOGGER.warning(
+                "The ecojoko gateway changed (assistant replaced): %s instead of %s",
+                gateway_id, self._gateway_id)
+            self._gateway_changes += 1
+            # The answers kept are those of the old devices
+            self._service_cache.clear()
         self._gateway_id = gateway_id
 
         # Looking for gateway firmware
-        gateway_firmware_version = gateways[0].get(
+        gateway_firmware_version = gateway.get(
             'gateway_firmware_version')
         self._gateway_firmware_version = gateway_firmware_version
 
         try:
-            self._equipments = parse_equipments(value_json)
+            self._equipments = parse_equipments(value_json, gateway)
         except PARSE_ERRORS as exception:
             LOGGER.debug("Equipments not read: %r", exception)
 
-        value_json = gateways[0].get('devices')
+        value_json = gateway.get('devices')
         # Prices of the contract, given with a water heater piloted by ecojoko
         # and only for some offers
         self._exact_prices = next((
@@ -2898,9 +2942,18 @@ class LittleMonkeyApiClient:
                           .get("pricing_data"), dict)
             and pricing.get("prices")
         ), None)
-        # Looking for humidity temperature and  power meter devices id
+        # Looking for humidity temperature and  power meter devices id: those
+        # of the gateway read, not those of a gateway replaced
+        temp_hum_id = power_meter_id = None
         for item in value_json:
             if item["device_type"] == "TEMP_HUM":
-                self._temp_hum_id = item["device_id"]
+                temp_hum_id = item["device_id"]
             if item["device_type"] == "POWER_METER":
-                self._power_meter_id = item["device_id"]
+                power_meter_id = item["device_id"]
+        self._temp_hum_id = temp_hum_id
+        self._power_meter_id = power_meter_id
+        if power_meter_id is None:
+            # A new assistant is not paired yet: asking ".../device/None/..."
+            # would only give HTTP 404
+            raise LittleMonkeyApiClientCommunicationError(
+                "No electricity sensor in the ecojoko gateway yet")

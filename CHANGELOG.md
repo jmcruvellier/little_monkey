@@ -3,6 +3,7 @@
 ## Non publié
 
 ### Corrections
+- Changement d'assistant ecojoko : après le remplacement de l'assistant (par exemple par un assistant v2), l'intégration ne se chargeait plus (« API realtime_conso returned HTTP 404 ») et il fallait la supprimer puis la recréer, en perdant l'historique de ses capteurs. Quand le compte liste l'ancienne et la nouvelle passerelle, elle retient désormais celle dont le capteur d'électricité est connecté, et relit la liste dès qu'ecojoko ne reconnaît plus l'appareil (HTTP 404) : elle suit le nouvel assistant d'elle-même, en gardant ses capteurs. Un assistant pas encore associé à son capteur d'électricité est signalé clairement
 - Assistant ecojoko figé : l'intégration ne se chargeait plus (« API realtime_conso returned HTTP 400 »), après deux heures d'une puissance figée sur la dernière valeur reçue, sans rien qui dise d'où venait le problème. Elle se charge désormais, l'énergie du jour continue d'être lue, les capteurs de puissance deviennent inconnus, et une réparation dans Home Assistant demande de débrancher et rebrancher l'assistant ; elle s'ouvre aussi quand la puissance reste identique 30 minutes ([#300](https://github.com/jmcruvellier/little_monkey/issues/300))
 
 ## 2.0.3
