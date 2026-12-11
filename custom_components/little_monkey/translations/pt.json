@@ -528,6 +528,10 @@
                     }
                 }
             }
+        },
+        "assistant_silent": {
+            "title": "O assistente ecojoko de {name} já não envia medições",
+            "description": "A ecojoko já não recebe as medições do seu assistente: a potência fica parada, ou já não é dada. Os sensores de potência ficam indisponíveis entretanto.\n\nDesligue o assistente ecojoko da tomada, espere alguns segundos e volte a ligá-lo. Esta mensagem desaparece com a primeira nova medição. Se continuar, verifique a página do assistente na aplicação ecojoko."
         }
     },
     "services": {

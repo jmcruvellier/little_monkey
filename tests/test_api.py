@@ -697,7 +697,7 @@ def test_login_http_error_is_not_a_success(api, status):
     assert "gateways" not in session.calls
 
 
-@pytest.mark.parametrize("status", [404, 500, 503])
+@pytest.mark.parametrize("status", [404, 500, 503])  # 400: see below
 def test_realtime_http_error(api, status):
     """An HTTP error on the real-time API fails the update, even with JSON."""
     answer = Response(status=status, payload={"real_time": {"value": 1}})
@@ -705,6 +705,44 @@ def test_realtime_http_error(api, status):
     with pytest.raises(api.LittleMonkeyApiClientCommunicationError):
         run(client.async_get_data())
     assert client.realtime_conso is None
+
+
+def test_realtime_http_400_is_a_silent_assistant(api):
+    """An HTTP 400 for the real-time consumption is an assistant that sends nothing.
+
+    10/12/2026: the assistant froze, ecojoko answered the real-time
+    consumption HTTP 400 and the integration no longer loaded. The poll
+    succeeds without the power, the statistics are read, and the first
+    measure after the assistant is back ends it.
+    """
+    answers = iter([Response(status=400), Response(payload={"real_time": {"value": 640}})])
+    client = make_client(api, Session(realtime_conso=lambda: next(answers)))
+
+    run(client.async_get_data())
+    assert client.assistant_silent is True
+    assert client.realtime_conso is None and client.realtime_va is None
+    assert client.kwh == 4.2
+    assert client.diagnostics()["assistant_silent"] is True
+
+    run(client.async_get_data())
+    assert client.assistant_silent is False
+    assert client.realtime_conso == 640
+
+
+def test_a_frozen_power_is_a_silent_assistant(api):
+    """Before the HTTP 400, ecojoko repeated the last power for two hours."""
+    client = make_client(api, Session())
+    run(client.async_get_data())
+    assert client.assistant_silent is False and client.realtime_conso == 512
+
+    # The same power since longer than CONF_ASSISTANT_FROZEN
+    client._last_reading_change -= api.CONF_ASSISTANT_FROZEN + 1
+    assert client.assistant_silent is True
+    assert client.realtime_conso is None
+
+    # A power of 0 (all from the panels) can stay the same for long
+    client._realtime_conso = 0
+    assert client.assistant_silent is False
 
 
 def test_statistic_http_error_is_best_effort(api):

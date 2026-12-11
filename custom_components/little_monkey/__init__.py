@@ -48,6 +48,7 @@ from .coordinator import (
     LittleMonkeyDataUpdateCoordinator,
     LittleMonkeyEquipmentCoordinator,
     LittleMonkeySavingsCoordinator,
+    assistant_silent_issue_id,
     unknown_bands_issue_id,
 )
 from .entity import device_entry_ids, equipment_identifier, registry_device
@@ -324,11 +325,13 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Remove the repair issue of an entry that is removed.
+    """Remove the repair issues of an entry that is removed.
 
-    Nothing reads its tariff bands any more: the issue would stay for ever.
+    Nothing reads its tariff bands nor its assistant any more: the issues
+    would stay for ever.
     """
     ir.async_delete_issue(hass, DOMAIN, unknown_bands_issue_id(entry.entry_id))
+    ir.async_delete_issue(hass, DOMAIN, assistant_silent_issue_id(entry.entry_id))
 
 
 async def async_remove_config_entry_device(

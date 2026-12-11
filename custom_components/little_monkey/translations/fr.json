@@ -580,6 +580,10 @@
                     }
                 }
             }
+        },
+        "assistant_silent": {
+            "title": "L'assistant ecojoko de {name} ne remonte plus de mesures",
+            "description": "ecojoko ne reçoit plus les mesures de votre assistant : la puissance reste figée, ou n'est plus donnée du tout. Les capteurs de puissance sont indisponibles en attendant.\n\nDébranchez l'assistant ecojoko, attendez quelques secondes et rebranchez-le. Ce message disparaît dès la première nouvelle mesure. S'il reste, vérifiez la page de l'assistant dans l'application ecojoko."
         }
     },
     "services": {

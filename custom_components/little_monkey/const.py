@@ -125,6 +125,10 @@ CONF_API_STAT_TIMEOUT = 15
 # A communication failure shorter than this many seconds keeps the last
 # values instead of making the sensors unavailable
 CONF_API_FAILURE_GRACE = 120
+# The same power, not zero, for this many seconds: the ecojoko assistant has
+# stopped sending its measures and ecojoko repeats the last one (two hours
+# before answering HTTP 400, 10/12/2026). A real power changes every poll
+CONF_ASSISTANT_FROZEN = 30 * 60
 # ecojoko feeds its APIs with live data during ten minutes after the list
 # of the gateways is read, then serves outdated data without any error.
 # The list is read again after this many seconds, to keep the data live

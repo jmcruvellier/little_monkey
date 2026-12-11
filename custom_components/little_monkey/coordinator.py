@@ -52,6 +52,11 @@ def unknown_bands_issue_id(entry_id: str) -> str:
     return f"unknown_bands_{entry_id}"
 
 
+def assistant_silent_issue_id(entry_id: str) -> str:
+    """Return the id of the repair issue of an assistant that sends nothing."""
+    return f"assistant_silent_{entry_id}"
+
+
 class LittleMonkeyDataUpdateCoordinator(DataUpdateCoordinator):
     """Class to manage fetching data from the Ecojoko APIs."""
 
@@ -165,6 +170,28 @@ class LittleMonkeyDataUpdateCoordinator(DataUpdateCoordinator):
             },
         )
 
+    def _check_assistant(self) -> None:
+        """Tell the user when the ecojoko assistant sends nothing any more.
+
+        ecojoko repeats its last power, then answers HTTP 400; the user saw
+        a frozen power, then an integration that did not load, with no hint
+        that the assistant itself had to be unplugged and plugged in again
+        (10/12/2026). The issue disappears with the first new measure.
+        """
+        issue_id = assistant_silent_issue_id(self.config_entry.entry_id)
+        if not self.client.assistant_silent:
+            ir.async_delete_issue(self.hass, DOMAIN, issue_id)
+            return
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            issue_id,
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="assistant_silent",
+            translation_placeholders={"name": str(self.config_entry.title)},
+        )
+
     def _hours_period(self):
         """Return HC or HP from the off-peak hours of the contract, None if not told.
 
@@ -252,6 +279,7 @@ class LittleMonkeyDataUpdateCoordinator(DataUpdateCoordinator):
             raise UpdateFailed(exception) from exception
         self._failing_since = None
         self._check_unknown_bands()
+        self._check_assistant()
         return {
             # Energy of the tariff bands, by key of their sensor
             **self.client.band_values,

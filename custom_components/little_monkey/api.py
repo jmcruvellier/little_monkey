@@ -18,6 +18,7 @@ from .const import (
     CONF_API_STAT_MARGIN,
     CONF_API_STAT_REFRESH,
     CONF_API_DAY_END_GRACE,
+    CONF_ASSISTANT_FROZEN,
     CONF_API_STAT_SPREAD,
     CONF_API_STAT_TIMEOUT,
     CONF_API_KEEP_LIVE,
@@ -83,7 +84,16 @@ class LittleMonkeyApiClientError(Exception):
 class LittleMonkeyApiClientCommunicationError(
     LittleMonkeyApiClientError
 ):
-    """Exception to indicate a communication error."""
+    """Exception to indicate a communication error.
+
+    ``status`` is the HTTP status of an answer in error, None for a timeout
+    or a network error.
+    """
+
+    def __init__(self, message: str, status: int | None = None) -> None:
+        """Keep the message, and the HTTP status of the answer if there is one."""
+        super().__init__(message)
+        self.status = status
 
 
 class LittleMonkeyApiClientAuthenticationError(
@@ -973,6 +983,9 @@ class LittleMonkeyApiClient:
         self._gateway_firmware_version = None
         self._realtime_conso = None
         self._realtime_va = None
+        # Monotonic time the real-time consumption started to be answered
+        # HTTP 400 (the assistant sends nothing any more), None otherwise
+        self._realtime_missing_since = None
         self._kwh = None
         self._kwh_hc_ns = None
         self._kwh_hp_ns = None
@@ -1759,13 +1772,28 @@ class LittleMonkeyApiClient:
 
     @property
     def realtime_conso(self) -> float | None:
-        """Return the realtime consumption."""
-        return self._realtime_conso
+        """Return the realtime consumption, None while the assistant is silent."""
+        return None if self.assistant_silent else self._realtime_conso
 
     @property
     def realtime_va(self) -> float | None:
         """Return the apparent power, when ecojoko gives it."""
-        return self._realtime_va
+        return None if self.assistant_silent else self._realtime_va
+
+    @property
+    def assistant_silent(self) -> bool:
+        """Tell whether the ecojoko assistant has stopped sending its measures.
+
+        ecojoko then repeats the last power for a while, then answers the
+        real-time consumption with HTTP 400 (10/12/2026, until the assistant
+        was unplugged and plugged in again). A power of 0 can stay the same
+        for long (all from the panels), it is not taken for a frozen one.
+        """
+        if self._realtime_missing_since is not None:
+            return True
+        if self._last_reading_change is None or self._realtime_conso in (None, 0):
+            return False
+        return time.monotonic() - self._last_reading_change >= CONF_ASSISTANT_FROZEN
 
     @property
     def kwh(self) -> float | None:
@@ -1834,6 +1862,11 @@ class LittleMonkeyApiClient:
             "seconds_since_realtime_change": (
                 None if self._last_reading_change is None
                 else round(now - self._last_reading_change, 1)
+            ),
+            "assistant_silent": self.assistant_silent,
+            "seconds_without_realtime": (
+                None if self._realtime_missing_since is None
+                else round(now - self._realtime_missing_since, 1)
             ),
             "gateway_found": self._gateway_id is not None,
             "power_meter_found": self._power_meter_id is not None,
@@ -2370,6 +2403,7 @@ class LittleMonkeyApiClient:
                     if response.status >= 400:
                         raise LittleMonkeyApiClientCommunicationError(
                             f"API {name} returned HTTP {response.status}",
+                            response.status,
                         )
                     payload = None
                     if "application/json" in content_type:
@@ -2562,11 +2596,31 @@ class LittleMonkeyApiClient:
         for result in results:
             if isinstance(result, LittleMonkeyApiClientAuthenticationError):
                 raise result
-        # The real-time consumption is mandatory, statistics are best effort
+        # The real-time consumption is mandatory, statistics are best effort.
+        # Except an HTTP 400 for it: the assistant sends nothing any more
+        # (10/12/2026, until unplugged and plugged in again). The statistics
+        # are read all the same, and the integration loads: it failed to,
+        # with « API realtime_conso returned HTTP 400 » and no other hint
+        silent = False
         for index, result in enumerate(results):
             if isinstance(result, BaseException):
                 if index == 0:
-                    raise result
+                    if not (isinstance(result, LittleMonkeyApiClientCommunicationError)
+                            and result.status == 400):
+                        raise result
+                    silent = True
+                    if self._realtime_missing_since is None:
+                        LOGGER.warning(
+                            "ecojoko gives no real-time consumption (%s): the "
+                            "assistant may need to be unplugged and plugged in again",
+                            result)
+                        self._realtime_missing_since = now
+                        # The power repeated before is no reading: the first
+                        # one after the assistant is back counts as a change
+                        self._last_reading = None
+                        self._last_reading_change = None
+                    results[index] = None
+                    continue
                 if apis[index]['name'] == "producer":
                     # Not every installation has solar settings: the
                     # price of the surplus is only a detail of the contract
@@ -2575,13 +2629,34 @@ class LittleMonkeyApiClient:
                     self._warn_once(apis[index]['name'], result)
                 results[index] = None
 
-        # Real-time consumption
-        if results[0] is None:
+        # Real-time consumption, unless the assistant sends nothing
+        if not silent:
+            self._parse_realtime(results[0], now)
+
+        # Contract
+        if refresh_contract:
+            self._parse_contract(results[1], now, apis[1]['name'])
+            self._parse_previous_week(results[2], current_date, apis[2]['name'])
+            self._parse_producer(results[3])
+
+        # The statistics that answer within the usual timeout are used by
+        # this poll, the slower ones by the poll after their answer
+        pending = [task for task, _name, _day in self._stat_tasks.values()
+                   if not task.done()]
+        if pending:
+            remaining = start + CONF_API_TIMEOUT - asyncio.get_running_loop().time()
+            await asyncio.wait(pending, timeout=max(remaining, 0))
+        self._use_statistics()
+
+    def _parse_realtime(self, payload, now) -> None:
+        """Update the real-time consumption from the realtime_conso response."""
+        self._realtime_missing_since = None
+        if payload is None:
             raise LittleMonkeyApiClientCommunicationError(
                 "API realtime_conso did not return JSON data"
             )
         try:
-            real_time = results[0]['real_time']
+            real_time = payload['real_time']
             self._realtime_conso = real_time['value']
             # Apparent power in VA, read from the Linky meter. Not every
             # installation has it, and it is negative when power is injected
@@ -2599,21 +2674,6 @@ class LittleMonkeyApiClient:
             raise LittleMonkeyApiClientError(
                 f"Unexpected data from API realtime_conso: {exception!r}"
             ) from exception
-
-        # Contract
-        if refresh_contract:
-            self._parse_contract(results[1], now, apis[1]['name'])
-            self._parse_previous_week(results[2], current_date, apis[2]['name'])
-            self._parse_producer(results[3])
-
-        # The statistics that answer within the usual timeout are used by
-        # this poll, the slower ones by the poll after their answer
-        pending = [task for task, _name, _day in self._stat_tasks.values()
-                   if not task.done()]
-        if pending:
-            remaining = start + CONF_API_TIMEOUT - asyncio.get_running_loop().time()
-            await asyncio.wait(pending, timeout=max(remaining, 0))
-        self._use_statistics()
 
     def cancel_statistics(self) -> None:
         """Stop reading the statistics in the background, on unload."""

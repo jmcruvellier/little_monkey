@@ -1,5 +1,10 @@
 # Changelog
 
+## À venir
+
+### Corrections
+- Assistant ecojoko figé : l'intégration ne se chargeait plus (« API realtime_conso returned HTTP 400 »), après deux heures d'une puissance figée sur la dernière valeur reçue, sans rien qui dise d'où venait le problème. Elle se charge désormais, l'énergie du jour continue d'être lue, les capteurs de puissance deviennent inconnus, et une réparation dans Home Assistant demande de débrancher et rebrancher l'assistant ; elle s'ouvre aussi quand la puissance reste identique 30 minutes ([#300](https://github.com/jmcruvellier/little_monkey/issues/300))
+
 ## 2.0.3
 
 Une correction de sécurité, conseillée à tous : les options de l'intégration renvoyaient au navigateur le mot de passe ecojoko enregistré. Et des corrections : les dernières minutes de chaque journée, désormais comptées dans l'énergie du jour, les économies au début de chaque mois, et les icônes de la carte Analyse de la conso.
