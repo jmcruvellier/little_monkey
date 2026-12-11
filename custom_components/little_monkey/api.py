@@ -868,6 +868,12 @@ def equipment_command(mode, seconds=None) -> str:
     raise ValueError(f"Unknown mode {mode}")
 
 
+def _retrieve_exception(task) -> None:
+    """Mark the failure of a task as read: it is handled where it is used."""
+    if not task.cancelled():
+        task.exception()
+
+
 def pick_gateway(gateways) -> dict:
     """Return the gateway of the installation among the gateways of the account.
 
@@ -2612,6 +2618,10 @@ class LittleMonkeyApiClient:
             name, url = stat_apis[stat]
             task = asyncio.create_task(self._async_request(
                 name, url, cookies=self._cookies, timeout=CONF_API_STAT_TIMEOUT))
+            # Its failure is read at a next poll; when there is none (the
+            # poll fails meanwhile, the entry is unloaded), asyncio would log
+            # it as « Task exception was never retrieved »
+            task.add_done_callback(_retrieve_exception)
             self._stat_tasks[stat] = (
                 task, name, power_day if stat == "powerstat" else current_date)
             # Called again after the usual delay, even when it fails
