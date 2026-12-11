@@ -1503,6 +1503,36 @@ def test_a_gateway_without_electricity_sensor_is_a_clear_error(api):
     assert not any("None" in url for _m, url, _k in session.requests)
 
 
+def test_a_failed_statistic_is_not_logged_as_never_retrieved(api):
+    """A statistic read in the background fails while the poll fails too.
+
+    Its failure was never read: asyncio logged « Task exception was never
+    retrieved » for each one (11/12/2026, after the assistant was replaced).
+    """
+    import gc
+
+    session = Session(realtime_conso=Response(status=404), powerstat=Response(status=404))
+    client = make_client(api, session)
+    unhandled = []
+
+    async def scenario():
+        asyncio.get_running_loop().set_exception_handler(
+            lambda _loop, context: unhandled.append(context.get("message")))
+        with pytest.raises(api.LittleMonkeyApiClientCommunicationError):
+            await client.async_get_data()
+        tasks = [task for task, _name, _day in client._stat_tasks.values()]
+        assert tasks
+        await asyncio.wait(tasks)
+        # The entry is unloaded: the failures are never read by a poll
+        client._stat_tasks = {}
+        del tasks
+        gc.collect()
+        await asyncio.sleep(0)
+
+    run(scenario())
+    assert unhandled == []
+
+
 # --- Scheduling of the statistics APIs
 
 
