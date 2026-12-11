@@ -1431,6 +1431,78 @@ def test_an_answer_for_the_day_before_after_the_new_day_is_ignored(api):
     assert (client.stat_date, client.kwh) == ("2026-12-04", 0.4)
 
 
+# --- Assistant replaced: another gateway
+
+OLD_AND_NEW_GATEWAYS = {
+    "gateways": [
+        # The old assistant, still listed first, its sensor disconnected
+        {"gateway_id": 1, "gateway_firmware_version": "9", "devices": [
+            {"device_type": "POWER_METER", "device_id": 2, "device_status": 0},
+            {"device_type": "TEMP_HUM", "device_id": 3}]},
+        # The new one (12/2026: firmware 1.01.02, sensor 480B)
+        {"gateway_id": 7, "gateway_firmware_version": "1.01.02", "devices": [
+            {"device_type": "POWER_METER", "device_id": 20, "device_status": 1,
+             "device_model": "480B"},
+            {"device_type": "TEMP_HUM", "device_id": 30}]},
+    ]
+}
+
+
+def test_the_gateway_with_a_connected_electricity_sensor_is_chosen(api):
+    """After an assistant is replaced, the account may list the old gateway first."""
+    assert api.pick_gateway(OLD_AND_NEW_GATEWAYS["gateways"])["gateway_id"] == 7
+    # Without status, the first one with an electricity sensor
+    no_status = [{"gateway_id": 1, "devices": [{"device_type": "TEMP_HUM", "device_id": 3}]},
+                 {"gateway_id": 7, "devices": [{"device_type": "POWER_METER", "device_id": 20}]}]
+    assert api.pick_gateway(no_status)["gateway_id"] == 7
+    # Without any, the first one, as before
+    assert api.pick_gateway([{"gateway_id": 1}, {"gateway_id": 2}])["gateway_id"] == 1
+
+
+def test_setup_reads_the_new_gateway(api):
+    """At the start, the ids are those of the gateway with a connected sensor."""
+    session = Session(gateways=Response(payload=OLD_AND_NEW_GATEWAYS))
+    client = make_client(api, session)
+    run(client.async_get_data())
+    assert (client._gateway_id, client._power_meter_id, client._temp_hum_id) == (7, 20, 30)
+    assert any("/gateway/7/device/20/realtime_conso" in url for _m, url, _k in session.requests)
+
+
+def test_the_integration_follows_a_replaced_assistant(api, monkeypatch, caplog):
+    """A 404 for the old device reads the gateways again; the new ones are used."""
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(api, "time", types.SimpleNamespace(monotonic=lambda: clock["now"]))
+    session = Session()
+    client = make_client(api, session)
+    run(client.async_get_data())
+    assert (client._gateway_id, client._power_meter_id) == (1, 2)
+
+    # The assistant is replaced: the old device is unknown to ecojoko
+    session.routes = {"device/2/realtime_conso": Response(status=404), **session.routes}
+    session.routes["gateways"] = Response(payload=OLD_AND_NEW_GATEWAYS)
+    clock["now"] += 60
+    with pytest.raises(api.LittleMonkeyApiClientCommunicationError):
+        run(client.async_get_data())
+    # The next poll reads the gateways again and uses the new devices
+    clock["now"] += 30
+    with caplog.at_level(logging.WARNING):
+        run(client.async_get_data())
+    assert (client._gateway_id, client._power_meter_id, client._temp_hum_id) == (7, 20, 30)
+    assert client.realtime_conso == 512
+    assert "The ecojoko gateway changed" in caplog.text
+    assert client.diagnostics()["gateway_changes"] == 1
+
+
+def test_a_gateway_without_electricity_sensor_is_a_clear_error(api):
+    """A new assistant not paired yet: no request to « device/None »."""
+    gateways = {"gateways": [{"gateway_id": 7, "devices": [{"device_type": "TEMP_HUM", "device_id": 30}]}]}
+    session = Session(gateways=Response(payload=gateways))
+    client = make_client(api, session)
+    with pytest.raises(api.LittleMonkeyApiClientError, match="No electricity sensor"):
+        run(client.async_get_data())
+    assert not any("None" in url for _m, url, _k in session.requests)
+
+
 # --- Scheduling of the statistics APIs
 
 
