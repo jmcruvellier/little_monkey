@@ -1,17 +1,34 @@
 # https://docs.github.com/en/code-security/dependabot/dependabot-version-updates/configuration-options-for-the-dependabot.yml-file
+#
+# Mises à jour des dépendances : une PR groupée par écosystème et par semaine, le lundi, pour
+# garder la revue légère. Les versions majeures des paquets Python restent hors du groupe :
+# chacune a sa propre PR, pour qu'une seule incompatible ne bloque pas toutes les autres.
 version: 2
 updates:
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
+      day: "monday"
+    commit-message:
+      prefix: "CI"
+    groups:
+      actions:
+        patterns: ["*"]
 
   - package-ecosystem: "pip"
     directory: "/"
     schedule:
       interval: "weekly"
+      day: "monday"
+    commit-message:
+      prefix: "Dépendances"
     ignore:
       # Dependabot should not update Home Assistant as that should match the homeassistant key in hacs.json
       - dependency-name: "homeassistant"
       # Pinned in requirements_test_ha_min.txt to the minimum Home Assistant version
       - dependency-name: "pytest-homeassistant-custom-component"
+    groups:
+      python:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
