@@ -23,11 +23,20 @@ updates:
       day: "monday"
     commit-message:
       prefix: "Dépendances"
+    # The requirements written with ">=" already install the latest version: only change them
+    # when a new version falls outside the range, not to raise the minimum.
+    versioning-strategy: "increase-if-necessary"
     ignore:
       # Dependabot should not update Home Assistant as that should match the homeassistant key in hacs.json
       - dependency-name: "homeassistant"
       # Pinned in requirements_test_ha_min.txt to the minimum Home Assistant version
       - dependency-name: "pytest-homeassistant-custom-component"
+      # Kept in requirements_test_ha_min.txt for Home Assistant 2024.7.0: the next major
+      # versions are not compatible with it
+      - dependency-name: "pycares"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "josepy"
+        update-types: ["version-update:semver-major"]
     groups:
       python:
         patterns: ["*"]
