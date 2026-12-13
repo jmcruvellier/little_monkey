@@ -4,4 +4,4 @@ pytest>=8.0.0
 pytest-asyncio>=0.23.0
 ruff==0.11.2
 # Time zone database, missing from Python on Windows
-tzdata>=2024.1
+tzdata>=2026.6
