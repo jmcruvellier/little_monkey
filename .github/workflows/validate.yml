@@ -22,9 +22,12 @@ jobs:
     runs-on: "ubuntu-latest"
     steps:
         - name: "Checkout the repository"
-          uses: "actions/checkout@v7"
+          uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
         - name: "Run hassfest validation"
+          # Left on its branch on purpose, unlike the other actions pinned to a commit: Home
+          # Assistant asks to follow it to validate against its latest rules. It only reads
+          # the repository (permissions: contents: read).
           uses: "home-assistant/actions/hassfest@master"
 
   hacs: # https://github.com/hacs/action
@@ -32,9 +35,10 @@ jobs:
     runs-on: "ubuntu-latest"
     steps:
         - name: "Checkout the repository"
-          uses: "actions/checkout@v7"
+          uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
         - name: "Run HACS validation"
+          # Left on its branch on purpose, like hassfest above: HACS asks to follow it.
           uses: "hacs/action@main"
           with:
             category: "integration"
