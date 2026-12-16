@@ -508,6 +508,25 @@ def _unpolled_day_of_week(day):
     return day + dt.timedelta(days=1 if day.weekday() < 6 else -1)
 
 
+def other_day_of_week(day, today):
+    """Return another day of the week of a day, which is not today.
+
+    The energy of the day is read in the week ecojoko gives for any of its
+    dates: the 7 days, today included. Asked at the date of today, ecojoko
+    answers late, and some days too high (issue #293, 12/2026: 1.4 to 12 kWh
+    off for a day, while the same week asked at another date matched the
+    application and Enedis). The next day, else the day before, else another
+    one of the same week; never today, even for the day before after
+    midnight.
+    """
+    monday = day - dt.timedelta(days=day.weekday())
+    for offset in (1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6):
+        other = day + dt.timedelta(days=offset)
+        if other != today and monday <= other < monday + dt.timedelta(days=7):
+            return other
+    return day
+
+
 def parse_resale_price(payload):
     """Return the price of a kWh of the solar surplus sold, None without a sale.
 
@@ -2584,7 +2603,7 @@ class LittleMonkeyApiClient:
         stat_apis = {
             # Total Consumption + HC/HP + Tempo
             "powerstat": ("powerstat (w)", ECOJOKO_GATEWAY_URL + powermeterurl
-                          + f"/powerstat/w/{power_day.isoformat()}"),
+                          + f"/powerstat/w/{other_day_of_week(power_day, current_date).isoformat()}"),
             "tempstat": ("tempstat (d)", ECOJOKO_GATEWAY_URL + temphumurl
                          + f"/tempstat/d4/{formatted_date}"),
             "humstat": ("humstat (d)", ECOJOKO_GATEWAY_URL + temphumurl
