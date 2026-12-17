@@ -1360,18 +1360,23 @@ def test_the_end_of_a_day_is_read_after_midnight(api, monkeypatch):
     async def scenario():
         await poll()
         assert (client.stat_date, client.kwh) == ("2026-12-03", 7.61)
-        # Midnight: Thursday is still read, ecojoko completes it
+        # Thursday is read in its week, asked at the Friday, never at itself (#293)
+        asked = [url[-10:] for _method, url, _kwargs in session.requests if "/powerstat/w/" in url]
+        assert "2026-12-04" in asked
+        assert "2026-12-03" not in asked
+        # Midnight: Thursday is still read, ecojoko completes it, in the
+        # same week asked at the Wednesday, never at the new day
         today["date"] = dt.date(2026, 12, 4)
         session.routes["powerstat"] = Response(payload=week(d3={"kwh": 7.85}, d4={"kwh": 0.2}))
         await poll(1)
-        assert last_day_asked() == "2026-12-03"
+        assert last_day_asked() == "2026-12-02"
         assert (client.stat_date, client.kwh) == ("2026-12-03", 7.85)
         session.routes["powerstat"] = Response(payload=week(d3={"kwh": 7.91}, d4={"kwh": 0.4}))
         await poll(30)
         assert (client.stat_date, client.kwh) == ("2026-12-03", 7.91)
-        # After the grace, Friday from its own value
+        # After the grace, Friday from its own value, asked at the Saturday
         await poll(15)
-        assert last_day_asked() == "2026-12-04"
+        assert last_day_asked() == "2026-12-05"
         assert (client.stat_date, client.kwh) == ("2026-12-04", 0.4)
         # And it stays on Friday
         await poll(5)
@@ -1381,7 +1386,7 @@ def test_the_end_of_a_day_is_read_after_midnight(api, monkeypatch):
 
 
 def test_the_end_of_a_sunday_is_read_on_monday(api, monkeypatch):
-    """On Monday the day before is in the week before: asked by its own date."""
+    """On Monday the day before is in the week before: asked at its Saturday."""
     today = {"date": dt.date(2026, 12, 6)}
     monkeypatch.setattr(api, "get_current_date", lambda timezone: today["date"])
     clock = {"now": 1000.0}
@@ -1400,9 +1405,29 @@ def test_the_end_of_a_sunday_is_read_on_monday(api, monkeypatch):
     run(scenario())
     # Not the week of Monday: the energy of Sunday is in the week before
     urls = [url for _method, url, _kwargs in session.requests]
-    assert urls.count("https://service.ecojoko.com/gateway/1/device/2/powerstat/w/2026-12-06") == 2
+    assert urls.count("https://service.ecojoko.com/gateway/1/device/2/powerstat/w/2026-12-05") == 2
+    assert "https://service.ecojoko.com/gateway/1/device/2/powerstat/w/2026-12-06" not in urls
     assert "https://service.ecojoko.com/gateway/1/device/2/powerstat/w/2026-12-07" not in urls
     assert (client.stat_date, client.kwh) == ("2026-12-06", 9.3)
+
+
+def test_the_energy_of_the_day_is_never_asked_at_the_date_of_today(api):
+    """The week asked at today comes late from ecojoko, some days too high (#293).
+
+    Another date of the same week is asked: the next day, else the day
+    before; never today, also for the day before read after midnight.
+    """
+    monday = dt.date(2026, 12, 7)
+    for offset in range(7):
+        day = monday + dt.timedelta(days=offset)
+        other = api.other_day_of_week(day, day)
+        assert other != day
+        assert other - dt.timedelta(days=other.weekday()) == monday
+        assert other == day + dt.timedelta(days=1 if offset < 6 else -1)
+    # After midnight, the day before is not asked at the new day
+    assert api.other_day_of_week(dt.date(2026, 12, 9), dt.date(2026, 12, 10)) == dt.date(2026, 12, 8)
+    # A day of another week: the next day, today is not in its week
+    assert api.other_day_of_week(dt.date(2026, 12, 6), dt.date(2026, 12, 7)) == dt.date(2026, 12, 5)
 
 
 def test_no_grace_after_a_longer_break(api, monkeypatch):
