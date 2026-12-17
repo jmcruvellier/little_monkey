@@ -1,6 +1,32 @@
 # Changelog
 
-## Non publié
+## 2.0.4
+
+<div align="center"><center>
+
+🎄 ❄️ 🎁 ⛄ ✨ 🎅 ✨ ⛄ 🎁 ❄️ 🎄
+
+**Joyeuses fêtes de fin d'année !**
+
+Merci à toutes et à tous pour votre confiance, et pour vos remontées de bugs et vos idées d'évolutions : c'est grâce à vous que Little Monkey progresse.<br>
+Merci aussi à l'équipe d'ecojoko pour son écoute et nos échanges, qui ont permis d'améliorer l'intégration.<br>
+Je vous souhaite de très belles fêtes de fin d'année !
+
+❄️ 🎄 ❄️ 🎁 ❄️ 🔔 ❄️ 🎁 ❄️ 🎄 ❄️
+
+</center></div>
+
+Des corrections : l'énergie du jour, désormais à jour et juste, sans retard ni journées trop hautes dans le tableau Énergie, et le suivi de l'assistant ecojoko quand il est figé ou remplacé.
+
+> **Vous êtes encore en version 1.x (1.2.8 ou plus ancienne) ?** Cette mise à jour vous apporte toute la **version 2.0**, une version majeure : huit cartes pour vos tableaux de bord, tous les contrats d'électricité, de nouvelles fonctions et moins de requêtes envoyées à ecojoko. Avant de mettre à jour, lisez [les nouveautés de la 2.0.0 et ce qu'il faut savoir avant de mettre à jour](https://github.com/jmcruvellier/little_monkey/blob/main/CHANGELOG.md#200), puis [les corrections de la 2.0.1](https://github.com/jmcruvellier/little_monkey/blob/main/CHANGELOG.md#201), [les nouveautés de la 2.0.2](https://github.com/jmcruvellier/little_monkey/blob/main/CHANGELOG.md#202) et [la correction de sécurité de la 2.0.3](https://github.com/jmcruvellier/little_monkey/blob/main/CHANGELOG.md#203). En bref : faites une sauvegarde de Home Assistant ; la configuration est convertie sans perte d'historique ; les nouvelles fonctions sont décochées par défaut, à cocher dans les options de l'intégration ; rechargez la page sans son cache (Ctrl+F5) pour voir les cartes.
+>
+> **Vous êtes en 2.0.0, 2.0.1 ou 2.0.2 ?** Cette version comprend aussi la [2.0.3](https://github.com/jmcruvellier/little_monkey/blob/main/CHANGELOG.md#203), une correction de sécurité conseillée à tous : les options de l'intégration renvoyaient au navigateur le mot de passe ecojoko enregistré.
+
+<div align="center"><center>
+  <a href="https://github.com/sponsors/jmcruvellier"><img src="https://raw.githubusercontent.com/jmcruvellier/little_monkey/main/docs/images/support-github-sponsors.svg" alt="Soutenir Little Monkey sur GitHub Sponsors" height="40"></a>
+  &nbsp;
+  <a href="https://ko-fi.com/jmcruvellier"><img src="https://raw.githubusercontent.com/jmcruvellier/little_monkey/main/docs/images/support-ko-fi.svg" alt="Soutenir Little Monkey sur Ko-fi" height="40"></a>
+</center></div>
 
 ### Corrections
 - Énergie du jour : les capteurs d'énergie (consommation réseau, HC/HP, tranches, surplus) étaient en retard sur ecojoko, de quelques minutes à plusieurs heures, et certains jours trop hauts, ce que le tableau Énergie gardait (jusqu'à 12 kWh de trop sur une journée), alors que la carte Mesures et l'application ecojoko donnaient le bon total. L'intégration demandait à ecojoko la semaine à la date du jour, la seule date à laquelle il la sert ainsi. Elle la demande désormais à une autre date de la même semaine, comme la carte Mesures, sans requête de plus ([#293](https://github.com/jmcruvellier/little_monkey/issues/293))
