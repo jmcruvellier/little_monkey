@@ -37,6 +37,10 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "josepy"
         update-types: ["version-update:semver-major"]
+      # Kept below 10 in requirements_test_ha.txt until pytest-homeassistant-custom-component
+      # supports it
+      - dependency-name: "habluetooth"
+        update-types: ["version-update:semver-major"]
     groups:
       python:
         patterns: ["*"]

@@ -2,3 +2,7 @@
 # pytest-homeassistant-custom-component installs the matching Home Assistant.
 -r requirements_test.txt
 pytest-homeassistant-custom-component
+# habluetooth 10 removed habluetooth.util.recover_adapter, which the fixtures of
+# pytest-homeassistant-custom-component still patch: every test of tests/ha then fails
+# before it starts (12/2026). Remove once the plugin no longer patches it.
+habluetooth<10
