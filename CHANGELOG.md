@@ -1,5 +1,10 @@
 # Changelog
 
+## Non publié
+
+### Améliorations
+- Diagnostics : quand la puissance apparente (VA) manque alors que la puissance en watts est donnée, les diagnostics de l'intégration indiquent désormais ce qu'ecojoko a renvoyé à la place (rien, zéro ou une valeur illisible), combien de fois depuis le démarrage, et depuis quand date le dernier cas ([D#323](https://github.com/jmcruvellier/little_monkey/discussions/323))
+
 ## 2.0.4
 
 <div align="center"><center>

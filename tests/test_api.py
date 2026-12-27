@@ -1707,6 +1707,29 @@ def test_apparent_power_is_not_kept_when_it_disappears(api):
     assert client.realtime_va is None
 
 
+def test_missing_apparent_power_is_in_the_diagnostics(api, monkeypatch):
+    """The diagnostics tell why it was missing, also once it is back (#323)."""
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(api, "time", types.SimpleNamespace(monotonic=lambda: clock["now"]))
+    answers = iter([
+        {"value": 7000, "value2": 7100}, {"value": 8113}, {"value": 8000, "value2": None},
+        {"value": 7900, "value2": "n/a"}, {"value": 7635, "value2": 0},
+        {"value": 7334, "value2": 0}, {"value": 7181, "value2": 7182},
+    ])
+    client = make_client(
+        api, Session(realtime_conso=lambda: Response(payload={"real_time": next(answers)})))
+    run(client.async_get_data())
+    assert client.diagnostics()["apparent_power_missing"] == {"readings": {}, "last": None}
+    for _ in range(6):
+        clock["now"] += 30
+        run(client.async_get_data())
+    assert client.realtime_va == 7182
+    assert client.diagnostics()["apparent_power_missing"] == {
+        "readings": {"absent": 1, "null": 1, "invalid": 1, "zero": 2},
+        "last": {"seconds_ago": 30, "reason": "zero", "received": "0", "active_power": 7334},
+    }
+
+
 def test_round_value_leaves_other_values_alone(utils):
     """Only numbers are rounded."""
     assert utils.round_value(None) is None
