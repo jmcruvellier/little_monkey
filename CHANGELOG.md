@@ -1,5 +1,10 @@
 # Changelog
 
+## Non publié
+
+### Corrections
+- Énergie du jour : après un redémarrage de Home Assistant ou un rechargement de l'intégration entre minuit et 0 h 45, les compteurs du jour (consommation réseau, HC/HP, tranches, surplus) pouvaient rester figés sur le total de la veille, jusqu'à ce que celui du jour le dépasse, et le tableau Énergie perdait tout ou partie de la journée. Pendant ces 45 minutes, le total de la veille est encore publié : il était repris au redémarrage comme celui du nouveau jour. Le jour de chaque total est désormais enregistré avec lui. Un compteur déjà figé au moment de la mise à jour repart au plus tard le lendemain ([#320](https://github.com/jmcruvellier/little_monkey/issues/320))
+
 ## 2.0.4
 
 <div align="center"><center>

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from homeassistant.const import PERCENTAGE, EntityCategory
 from homeassistant.helpers.entity import DeviceInfo
+from homeassistant.helpers.restore_state import ExtraStoredData
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.components.sensor import (
     RestoreSensor,
@@ -36,6 +37,19 @@ def _as_number(value):
         except ValueError:
             return None
     return value
+
+
+class DailyTotalData(ExtraStoredData):
+    """Stored value of a daily total, with the day it belongs to."""
+
+    def __init__(self, sensor_data, day):
+        """Initialize with the data Home Assistant stores for a sensor."""
+        self._sensor_data = sensor_data
+        self._day = day
+
+    def as_dict(self) -> dict:
+        """Return the data to store: those of any sensor, and the day."""
+        return {**self._sensor_data.as_dict(), "day": self._day}
 
 
 class EcojokoEntity(CoordinatorEntity):
@@ -133,6 +147,17 @@ class EcojokoSensor(CoordinatorEntity, RestoreSensor):
         day_parts = getattr(self.coordinator, "day_parts", None)
         return None if day_parts is None else day_parts(self._sensor_name)
 
+    @property
+    def extra_restore_state_data(self):
+        """Return the data restored after a restart, with the day of a daily total."""
+        # Computes the value, which updates the counter and its day
+        sensor_data = super().extra_restore_state_data
+        if self._daily_counter is None:
+            return sensor_data
+        parts = self._day_parts
+        day = self._daily_counter.day if parts is None else parts.day
+        return DailyTotalData(sensor_data, day)
+
     async def async_added_to_hass(self) -> None:
         """Restore the value published before a restart of Home Assistant."""
         await super().async_added_to_hass()
@@ -145,8 +170,15 @@ class EcojokoSensor(CoordinatorEntity, RestoreSensor):
         value = _as_number(last_data.native_value)
         if not isinstance(value, int | float):
             return
-        # The value belongs to the day it was last written
-        day = last_state.last_updated.astimezone(TZ).date().isoformat()
+        # The day stored with the value, not the one it was written: after
+        # midnight the total of the day before is still published for a while
+        # (CONF_API_DAY_END_GRACE). Restored as the one of the new day, it
+        # held the sensor all day long (issue #320)
+        extra_data = await self.async_get_last_extra_data()
+        day = None if extra_data is None else extra_data.as_dict().get("day")
+        if day is None:
+            # Stored by a version before 2.0.5
+            day = last_state.last_updated.astimezone(TZ).date().isoformat()
         parts = self._day_parts
         if parts is not None:
             parts.restore(self._sensor_name, day, value)
