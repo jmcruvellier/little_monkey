@@ -508,6 +508,15 @@ def _unpolled_day_of_week(day):
     return day + dt.timedelta(days=1 if day.weekday() < 6 else -1)
 
 
+def missing_kind(real_time, key):
+    """Return why a real-time measure has no usable value: absent, null, zero or invalid."""
+    if key not in real_time:
+        return "absent"
+    if real_time[key] is None:
+        return "null"
+    return "zero" if finite_number(real_time[key]) == 0 else "invalid"
+
+
 def other_day_of_week(day, today):
     """Return another day of the week of a day, which is not today.
 
@@ -1029,6 +1038,10 @@ class LittleMonkeyApiClient:
         self._gateway_firmware_version = None
         self._realtime_conso = None
         self._realtime_va = None
+        # Readings without a usable apparent power, by reason, and the last
+        # one: it comes and goes on some installations (discussion #323)
+        self._va_missing = {}
+        self._va_last_missing = None
         # Monotonic time the real-time consumption started to be answered
         # HTTP 400 (the assistant sends nothing any more), None otherwise
         self._realtime_missing_since = None
@@ -1916,6 +1929,15 @@ class LittleMonkeyApiClient:
                 else round(now - self._last_reading_change, 1)
             ),
             "assistant_silent": self.assistant_silent,
+            # Always missing, as zero, without a Linky meter read by ecojoko
+            "apparent_power_missing": {
+                "readings": dict(self._va_missing),
+                "last": None if self._va_last_missing is None else {
+                    "seconds_ago": round(now - self._va_last_missing["time"], 1),
+                    **{key: value for key, value in self._va_last_missing.items()
+                       if key != "time"},
+                },
+            },
             "seconds_without_realtime": (
                 None if self._realtime_missing_since is None
                 else round(now - self._realtime_missing_since, 1)
@@ -2730,6 +2752,16 @@ class LittleMonkeyApiClient:
             if apparent_power == 0 and self._realtime_conso != 0:
                 apparent_power = None
             self._realtime_va = apparent_power
+            if apparent_power is None:
+                kind = missing_kind(real_time, 'value2')
+                self._va_missing[kind] = self._va_missing.get(kind, 0) + 1
+                self._va_last_missing = {
+                    "time": now,
+                    "reason": kind,
+                    # As ecojoko gave it, a text for the values JSON has not
+                    "received": repr(real_time.get('value2'))[:40],
+                    "active_power": self._realtime_conso,
+                }
             reading = (self._realtime_conso, apparent_power)
             if reading != self._last_reading:
                 self._last_reading = reading
