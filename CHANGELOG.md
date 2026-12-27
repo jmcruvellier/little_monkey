@@ -5,6 +5,9 @@
 ### Corrections
 - Énergie du jour : après un redémarrage de Home Assistant ou un rechargement de l'intégration entre minuit et 0 h 45, les compteurs du jour (consommation réseau, HC/HP, tranches, surplus) pouvaient rester figés sur le total de la veille, jusqu'à ce que celui du jour le dépasse, et le tableau Énergie perdait tout ou partie de la journée. Pendant ces 45 minutes, le total de la veille est encore publié : il était repris au redémarrage comme celui du nouveau jour. Le jour de chaque total est désormais enregistré avec lui. Un compteur déjà figé au moment de la mise à jour repart au plus tard le lendemain ([#320](https://github.com/jmcruvellier/little_monkey/issues/320))
 
+### Améliorations
+- Diagnostics : quand la puissance apparente (VA) manque alors que la puissance en watts est donnée, les diagnostics de l'intégration indiquent désormais ce qu'ecojoko a renvoyé à la place (rien, zéro ou une valeur illisible), combien de fois depuis le démarrage, et depuis quand date le dernier cas ([D#323](https://github.com/jmcruvellier/little_monkey/discussions/323))
+
 ## 2.0.4
 
 <div align="center"><center>
