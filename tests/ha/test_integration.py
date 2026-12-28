@@ -25,6 +25,7 @@ from homeassistant.helpers import (
     issue_registry as ir,
 )
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.restore_state import async_get as async_get_restore_state
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
@@ -561,6 +562,42 @@ async def test_restart_on_a_new_day_drops_the_old_value(hass, fake_api):
     entry = add_entry(hass)
     assert await setup_entry(hass, entry)
     assert hass.states.get(GRID).state == "0.3"
+
+
+async def test_total_of_the_day_before_written_after_midnight(hass, fake_api):
+    """A restart just after midnight does not hold the total of the day before.
+
+    It is still published for 45 minutes: on 26/12/2026 the 24.11 kWh of the
+    25th, written at 00:00:48 and restored at 00:02, stayed all day (#320).
+    """
+    before = (fake_api.stat_date - dt.timedelta(days=1)).isoformat()
+    totals = {GRID: 24.11, "sensor.ecojoko_hc_grid_consumption": 9.5,
+              "sensor.ecojoko_hp_grid_consumption": 14.61}
+    mock_restore_cache_with_extra_data(hass, tuple(
+        (State(entity_id, str(value), last_updated=dt_util.utcnow()),
+         {"native_value": value, "native_unit_of_measurement": "kWh", "day": before})
+        for entity_id, value in totals.items()))
+    fake_api.values.update({"_kwh": 0.3, "_kwh_hc_ns": 0.3, "_kwh_hp_ns": 0})
+    entry = add_entry(hass)
+    assert await setup_entry(hass, entry)
+    assert [hass.states.get(entity_id).state for entity_id in totals] == ["0.3", "0.3", "0"]
+
+
+async def test_day_of_a_total_is_stored(hass, fake_api):
+    """The day of ecojoko is stored with a daily total, not with the other sensors."""
+    fake_api.stat_date -= dt.timedelta(days=1)
+    entry = add_entry(hass)
+    assert await setup_entry(hass, entry)
+    stored = {
+        item.state.entity_id: item.extra_data.as_dict()
+        for item in async_get_restore_state(hass).async_get_stored_states()
+        if item.extra_data is not None
+    }
+    day = fake_api.stat_date.isoformat()
+    assert stored[GRID] == {
+        "native_value": 4.2, "native_unit_of_measurement": "kWh", "day": day}
+    assert stored["sensor.ecojoko_hc_grid_consumption"]["day"] == day
+    assert "day" not in stored[REALTIME]
 
 
 # --- HTTP session
