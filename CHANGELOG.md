@@ -1,6 +1,18 @@
 # Changelog
 
-## Non publié
+## 2.0.5
+
+Une correction : les compteurs d'énergie du jour ne restent plus figés sur le total de la veille après un redémarrage de Home Assistant juste après minuit. Et des diagnostics plus précis quand la puissance apparente (VA) manque.
+
+> **Vous êtes encore en version 1.x (1.2.8 ou plus ancienne) ?** Cette mise à jour vous apporte toute la **version 2.0**, une version majeure : huit cartes pour vos tableaux de bord, tous les contrats d'électricité, de nouvelles fonctions et moins de requêtes envoyées à ecojoko. Avant de mettre à jour, lisez [les nouveautés de la 2.0.0 et ce qu'il faut savoir avant de mettre à jour](https://github.com/jmcruvellier/little_monkey/blob/main/CHANGELOG.md#200), puis [les corrections de la 2.0.1](https://github.com/jmcruvellier/little_monkey/blob/main/CHANGELOG.md#201), [les nouveautés de la 2.0.2](https://github.com/jmcruvellier/little_monkey/blob/main/CHANGELOG.md#202), [la correction de sécurité de la 2.0.3](https://github.com/jmcruvellier/little_monkey/blob/main/CHANGELOG.md#203) et [les corrections de la 2.0.4](https://github.com/jmcruvellier/little_monkey/blob/main/CHANGELOG.md#204). En bref : faites une sauvegarde de Home Assistant ; la configuration est convertie sans perte d'historique ; les nouvelles fonctions sont décochées par défaut, à cocher dans les options de l'intégration ; rechargez la page sans son cache (Ctrl+F5) pour voir les cartes.
+>
+> **Vous êtes en 2.0.0, 2.0.1, 2.0.2 ou 2.0.3 ?** Cette version comprend aussi la [2.0.4](https://github.com/jmcruvellier/little_monkey/blob/main/CHANGELOG.md#204), qui corrige l'énergie du jour (en retard, et parfois trop haute) et le suivi de l'assistant ecojoko, et la [2.0.3](https://github.com/jmcruvellier/little_monkey/blob/main/CHANGELOG.md#203), une correction de sécurité conseillée à tous : les options de l'intégration renvoyaient au navigateur le mot de passe ecojoko enregistré.
+
+<div align="center"><center>
+  <a href="https://github.com/sponsors/jmcruvellier"><img src="https://raw.githubusercontent.com/jmcruvellier/little_monkey/main/docs/images/support-github-sponsors.svg" alt="Soutenir Little Monkey sur GitHub Sponsors" height="40"></a>
+  &nbsp;
+  <a href="https://ko-fi.com/jmcruvellier"><img src="https://raw.githubusercontent.com/jmcruvellier/little_monkey/main/docs/images/support-ko-fi.svg" alt="Soutenir Little Monkey sur Ko-fi" height="40"></a>
+</center></div>
 
 ### Corrections
 - Énergie du jour : après un redémarrage de Home Assistant ou un rechargement de l'intégration entre minuit et 0 h 45, les compteurs du jour (consommation réseau, HC/HP, tranches, surplus) pouvaient rester figés sur le total de la veille, jusqu'à ce que celui du jour le dépasse, et le tableau Énergie perdait tout ou partie de la journée. Pendant ces 45 minutes, le total de la veille est encore publié : il était repris au redémarrage comme celui du nouveau jour. Le jour de chaque total est désormais enregistré avec lui. Un compteur déjà figé au moment de la mise à jour repart au plus tard le lendemain ([#320](https://github.com/jmcruvellier/little_monkey/issues/320))
